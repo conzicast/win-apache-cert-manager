@@ -2,6 +2,8 @@
 
 Versione corrente: **2.1.2**
 
+La variante separata per IIS si compila con `iis\build.bat`. Vedere il [manuale IIS](iis/release/LEGGIMI-IIS.txt) per requisiti, configurazione e verifica.
+
 Applicazione Windows x64 con interfaccia grafica per creare e rinnovare certificati HTTPS su installazioni Apache configurabili.
 
 ## Compatibilità

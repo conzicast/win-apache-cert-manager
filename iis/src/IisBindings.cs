@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
+using CertificatiWeb;
+
+namespace IisCertificati
+{
+    internal sealed class IisBinding
+    {
+        public long SiteId;
+        public string SiteName;
+        public string Information;
+        public string Host;
+        public int Port;
+        public int Flags;
+        public byte[] Hash;
+        public string Store;
+        public string Id { get { return SiteId.ToString(CultureInfo.InvariantCulture) + "/" + SiteName + "/" + Information; } }
+        public bool Supported { get { return (Flags & 3) == 1 && InputParser.ValidDomain(Host); } }
+    }
+
+    internal sealed class IisCertificateDetails
+    {
+        public readonly DateTime Expiration;
+        public readonly string Domains;
+
+        public IisCertificateDetails(X509Certificate2 certificate)
+        {
+            Expiration = certificate.NotAfter;
+            List<string> names = CertificateInspector.ReadDnsNames(certificate);
+            if (names.Count == 0)
+            {
+                string name = certificate.GetNameInfo(X509NameType.DnsName, false);
+                if (!string.IsNullOrWhiteSpace(name)) names.Add(name);
+            }
+            Domains = string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase));
+        }
+
+        public string Remaining(DateTime nowUtc)
+        {
+            TimeSpan timeLeft = Expiration.ToUniversalTime() - nowUtc;
+            if (timeLeft <= TimeSpan.Zero) return "0 (scaduto)";
+            return timeLeft.Days == 0 ? "0 (< 24 ore)" : timeLeft.Days.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    // Load the server's own IIS administration assembly. The executable can be built without IIS.
+    internal static class IisBindings
+    {
+        private static IDisposable OpenManager()
+        {
+            string path = Path.Combine(Environment.SystemDirectory, @"inetsrv\Microsoft.Web.Administration.dll");
+            if (!File.Exists(path))
+                throw new InvalidOperationException("Installare IIS e gli strumenti di gestione IIS sul server.");
+            return (IDisposable)Activator.CreateInstance(
+                Assembly.LoadFrom(path).GetType("Microsoft.Web.Administration.ServerManager", true));
+        }
+
+        private static IisBinding Describe(dynamic site, dynamic binding)
+        {
+            string information = binding.BindingInformation;
+            int last = information.LastIndexOf(':');
+            int middle = last > 0 ? information.LastIndexOf(':', last - 1) : -1;
+            int port;
+            if (middle < 0 || !int.TryParse(information.Substring(middle + 1, last - middle - 1), out port))
+                throw new InvalidOperationException("Binding HTTPS IIS non riconosciuto: " + information);
+
+            IisBinding result = new IisBinding
+            {
+                SiteId = site.Id, SiteName = site.Name, Information = information,
+                Host = information.Substring(last + 1), Port = port, Flags = (int)binding.SslFlags
+            };
+            if ((result.Flags & 2) == 0)
+            {
+                result.Hash = binding.CertificateHash;
+                result.Store = binding.CertificateStoreName;
+            }
+            return result;
+        }
+
+        public static List<IisBinding> List()
+        {
+            using (IDisposable manager = OpenManager())
+            {
+                List<IisBinding> result = new List<IisBinding>();
+                foreach (dynamic site in ((dynamic)manager).Sites)
+                    foreach (dynamic binding in site.Bindings)
+                        if (string.Equals((string)binding.Protocol, "https", StringComparison.OrdinalIgnoreCase))
+                            result.Add(Describe(site, binding));
+                return result;
+            }
+        }
+
+        public static IisBinding Resolve(string id)
+        {
+            return Select(List(), id);
+        }
+
+        internal static IisBinding Select(List<IisBinding> bindings, string id)
+        {
+            IisBinding selected = bindings.SingleOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (selected == null || !selected.Supported)
+                throw new InvalidOperationException("Binding assente o non supportato. È necessario un binding HTTPS SNI con nome host.");
+            if (bindings.Count(item => item.Port == selected.Port && (item.Flags & 1) == 1 &&
+                item.Host.Equals(selected.Host, StringComparison.OrdinalIgnoreCase)) != 1)
+                throw new InvalidOperationException("Il nome host e la porta SNI sono condivisi da più binding.");
+            return selected;
+        }
+
+        public static DateTime ReadExpiration(IisBinding binding)
+        {
+            return ReadCertificate(binding, certificate => certificate.NotAfter);
+        }
+
+        public static IisCertificateDetails ReadDetails(IisBinding binding)
+        {
+            return ReadCertificate(binding, certificate => new IisCertificateDetails(certificate));
+        }
+
+        private static T ReadCertificate<T>(IisBinding binding, Func<X509Certificate2, T> read)
+        {
+            if (binding.Hash == null || binding.Hash.Length == 0 || string.IsNullOrEmpty(binding.Store))
+                throw new InvalidOperationException("Il binding non ha un certificato associato.");
+            using (X509Store store = new X509Store(binding.Store, StoreLocation.LocalMachine))
+            {
+                store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+                X509Certificate2Collection certificates = store.Certificates;
+                string thumbprint = BitConverter.ToString(binding.Hash).Replace("-", "");
+                try
+                {
+                    foreach (X509Certificate2 certificate in certificates)
+                        if (string.Equals(certificate.Thumbprint, thumbprint, StringComparison.OrdinalIgnoreCase))
+                            return read(certificate);
+                    throw new InvalidOperationException("Certificato assente dall'archivio Windows.");
+                }
+                finally { foreach (X509Certificate2 certificate in certificates) certificate.Dispose(); }
+            }
+        }
+
+        public static void Update(IisBinding previous, byte[] hash, string store)
+        {
+            IisBinding current = Resolve(previous.Id);
+            if (!SameCertificate(current, previous.Hash, previous.Store) || current.Flags != previous.Flags ||
+                !string.Equals(current.SiteName, previous.SiteName, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Il binding è cambiato durante il rinnovo.");
+
+            try
+            {
+                SetCertificate(current, hash, store);
+                if (!SameCertificate(Resolve(current.Id), hash, store))
+                    throw new InvalidOperationException("IIS non ha confermato il nuovo certificato.");
+            }
+            catch (Exception failure)
+            {
+                try
+                {
+                    IisBinding actual = Resolve(current.Id);
+                    if (SameCertificate(actual, hash, store))
+                        SetCertificate(actual, previous.Hash, previous.Store);
+                    else if (!SameCertificate(actual, previous.Hash, previous.Store))
+                        throw new InvalidOperationException("Il binding è stato modificato da un'altra operazione.");
+                    if (!SameCertificate(Resolve(current.Id), previous.Hash, previous.Store))
+                        throw new InvalidOperationException("Certificato precedente non confermato.");
+                }
+                catch (Exception rollback)
+                {
+                    throw new InvalidOperationException(failure.Message + " Ripristino: " + rollback.Message, failure);
+                }
+                throw;
+            }
+        }
+
+        private static void SetCertificate(IisBinding target, byte[] hash, string store)
+        {
+            using (IDisposable manager = OpenManager())
+            {
+                foreach (dynamic site in ((dynamic)manager).Sites)
+                {
+                    if ((long)site.Id != target.SiteId) continue;
+                    foreach (dynamic binding in site.Bindings)
+                    {
+                        if (!string.Equals((string)binding.Protocol, "https", StringComparison.OrdinalIgnoreCase) ||
+                            !string.Equals((string)binding.BindingInformation, target.Information, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!SameCertificate(Describe(site, binding), target.Hash, target.Store))
+                            throw new InvalidOperationException("Il binding è cambiato prima del salvataggio.");
+                        binding.CertificateStoreName = store;
+                        binding.CertificateHash = hash;
+                        ((dynamic)manager).CommitChanges();
+                        return;
+                    }
+                }
+                throw new InvalidOperationException("Binding IIS non trovato durante il salvataggio.");
+            }
+        }
+
+        private static bool SameCertificate(IisBinding binding, byte[] hash, string store)
+        {
+            return binding.Hash != null && hash != null && binding.Hash.SequenceEqual(hash) &&
+                string.Equals(binding.Store, store, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

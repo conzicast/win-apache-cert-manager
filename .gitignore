@@ -6,6 +6,8 @@ obj/
 
 # Runtime state and logs
 GestioneCertificati.profiles.xml
+GestioneCertificatiIIS.profiles.xml
+acme-iis/
 *.log
 *.lock
 

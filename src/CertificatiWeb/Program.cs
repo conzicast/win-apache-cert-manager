@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml.Linq;
 
+#if !IIS_BUILD
 [assembly: AssemblyTitle("Gestione Certificati Apache")]
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
@@ -22,6 +23,7 @@ using System.Xml.Linq;
 [assembly: AssemblyVersion("2.1.2.0")]
 [assembly: AssemblyFileVersion("2.1.2.0")]
 [assembly: AssemblyInformationalVersion("2.1.2")]
+#endif
 
 namespace CertificatiWeb
 {
@@ -1075,7 +1077,7 @@ namespace CertificatiWeb
             }
         }
 
-        private static List<string> ReadDnsNames(X509Certificate2 certificate)
+        internal static List<string> ReadDnsNames(X509Certificate2 certificate)
         {
             foreach (X509Extension extension in certificate.Extensions)
             {

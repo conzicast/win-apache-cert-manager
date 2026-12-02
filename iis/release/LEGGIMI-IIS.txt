@@ -1,0 +1,56 @@
+GESTIONE CERTIFICATI IIS 1.0.1
+==============================
+
+REQUISITI
+
+- Windows Server 2019 o successivo, x64, IIS 10 e .NET Framework 4.8.
+- Installare gli strumenti di gestione IIS. L'app usa Microsoft.Web.Administration
+  dal sistema operativo.
+- le64.exe (Crypt::LE) compatibile con Let's Encrypt e openssl.exe disponibili
+  sul server. L'app lavora con certificati Let's Encrypt a nome singolo.
+- Destinazione dedicata, ad esempio C:\Program Files\WinIisCertManager.
+  Consentire scrittura solo a SYSTEM e amministratori. Proteggere anche le
+  cartelle degli eseguibili esterni. I profili e le chiavi ACME restano
+  accanto all'EXE. Non installare il pacchetto sotto la root pubblica di IIS.
+- Servono diritti amministrativi, data/ora corretta e archivio Windows con
+  le autorita radice aggiornate.
+
+CONFIGURAZIONE
+
+1. Estrarre i tre file del pacchetto nella cartella protetta.
+2. Aprire GestioneCertificatiIIS.exe. Impostare le64.exe e openssl.exe.
+3. Selezionare i binding HTTPS esistenti da rinnovare e salvare. Ogni binding
+   deve avere un nome host, SNI attivo e un certificato nell'archivio locale.
+   I binding senza SNI, condivisi per nome/porta o con archivio centralizzato
+   IIS sono esclusi. I binding non selezionati restano invariati.
+4. Verificare che ogni nome pubblico punti al server e che firewall, NAT e
+   bilanciatori lascino arrivare HTTP-01 verso la porta 80. Controllare anche
+   eventuali record AAAA.
+5. TCP 80 deve essere libera a riposo. Controllare i binding HTTP dei siti e
+   gli altri servizi. Eventuali binding su porta 80 vanno migrati a parte
+   dopo aver verificato le dipendenze, inclusi i redirect verso HTTPS.
+6. Pianificare AggiornaCertificatiIIS.bat ogni giorno tramite Utilita di
+   pianificazione, con privilegi piu elevati, anche senza accesso interattivo.
+   Usare il percorso assoluto del batch nella cartella protetta.
+
+RINNOVO E VERIFICA
+
+Il batch controlla la scadenza del certificato attualmente associato a ciascun
+binding. Entro 20 giorni, apre un listener HTTP temporaneo tramite HTTP.sys
+per il solo percorso /.well-known/acme-challenge/ e per il nome in verifica.
+Il listener viene chiuso al termine della richiesta ACME, anche in caso di
+errore. Se un altro processo e in ascolto su TCP 80 il rinnovo si ferma.
+Non viene eseguito IISReset. L'app verifica la catena, importa il certificato
+in LocalMachine\My e aggiorna solo il binding selezionato. Il certificato
+precedente resta nell'archivio Windows.
+
+Nell'elenco sono visibili i nomi DNS del certificato attualmente associato
+al binding, la scadenza in ora locale e i giorni interi rimanenti.
+Il file mensile e logs\GestioneCertificati-AAAA-MM.log. Il batch
+restituisce 0 se tutti i controlli riescono, 1 se uno o piu profili falliscono.
+
+Per la prima prova, usare un server IIS separato, un nome pubblico di test
+e un binding SNI con un certificato entro la soglia dei 20 giorni.
+Verificare il log, la porta 80 prima/durante/dopo e il certificato servito
+dal sito HTTPS. Conservare il file XML IIS e la cartella acme-iis in un
+backup protetto. L'XML di Apache usa un formato diverso.
