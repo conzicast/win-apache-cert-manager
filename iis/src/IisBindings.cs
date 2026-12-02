@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
+using System.Xml.Linq;
 using CertificatiWeb;
 
 namespace IisCertificati
@@ -48,6 +49,15 @@ namespace IisCertificati
         }
     }
 
+    internal sealed class IisSite
+    {
+        public readonly long Id;
+        public readonly string Name;
+
+        public IisSite(long id, string name) { Id = id; Name = name; }
+        public override string ToString() { return Name; }
+    }
+
     // Load the server's own IIS administration assembly. The executable can be built without IIS.
     internal static class IisBindings
     {
@@ -63,16 +73,11 @@ namespace IisCertificati
         private static IisBinding Describe(dynamic site, dynamic binding)
         {
             string information = binding.BindingInformation;
-            int last = information.LastIndexOf(':');
-            int middle = last > 0 ? information.LastIndexOf(':', last - 1) : -1;
-            int port;
-            if (middle < 0 || !int.TryParse(information.Substring(middle + 1, last - middle - 1), out port))
-                throw new InvalidOperationException("Binding HTTPS IIS non riconosciuto: " + information);
-
             IisBinding result = new IisBinding
             {
                 SiteId = site.Id, SiteName = site.Name, Information = information,
-                Host = information.Substring(last + 1), Port = port, Flags = (int)binding.SslFlags
+                Host = information.Substring(information.LastIndexOf(':') + 1),
+                Port = ReadPort(information), Flags = (int)binding.SslFlags
             };
             if ((result.Flags & 2) == 0)
             {
@@ -82,6 +87,111 @@ namespace IisCertificati
             return result;
         }
 
+        internal static int ReadPort(string information)
+        {
+            int last = information.LastIndexOf(':');
+            int middle = last > 0 ? information.LastIndexOf(':', last - 1) : -1;
+            int port;
+            if (middle < 0 || !int.TryParse(information.Substring(middle + 1, last - middle - 1), out port))
+                throw new InvalidOperationException("Binding IIS non riconosciuto: " + information);
+            return port;
+        }
+
+        public static List<IisSite> Sites()
+        {
+            using (IDisposable manager = OpenManager())
+            {
+                List<IisSite> sites = new List<IisSite>();
+                foreach (dynamic site in ((dynamic)manager).Sites)
+                    sites.Add(new IisSite((long)site.Id, (string)site.Name));
+                return sites.OrderBy(site => site.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+            }
+        }
+
+        public static List<IisBinding> Http80()
+        {
+            using (IDisposable manager = OpenManager()) return Http80(manager);
+        }
+
+        private static List<IisBinding> Http80(IDisposable manager)
+        {
+            List<IisBinding> result = new List<IisBinding>();
+            foreach (dynamic site in ((dynamic)manager).Sites)
+                foreach (dynamic binding in site.Bindings)
+                    if (IsHttp80((string)binding.Protocol, (string)binding.BindingInformation))
+                        result.Add(new IisBinding { SiteId = site.Id, SiteName = site.Name, Information = binding.BindingInformation });
+            return result;
+        }
+
+        internal static bool IsHttp80(string protocol, string information)
+        {
+            return string.Equals(protocol, "http", StringComparison.OrdinalIgnoreCase) && ReadPort(information) == 80;
+        }
+
+        public static string DisableHttp80(List<IisBinding> confirmed)
+        {
+            using (IDisposable manager = OpenManager())
+            {
+                List<IisBinding> current = Http80(manager);
+                HashSet<string> expected = new HashSet<string>(confirmed.Select(item => item.Id), StringComparer.OrdinalIgnoreCase);
+                if (!expected.SetEquals(current.Select(item => item.Id)))
+                    throw new InvalidOperationException("I binding HTTP sono cambiati. Riaprire il riepilogo.");
+                if (current.Count == 0) return null;
+
+                string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backups");
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, "IIS-http80-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".xml");
+                new XDocument(new XElement("iisHttpBindings", current.Select(item => new XElement("binding",
+                    new XAttribute("siteId", item.SiteId), new XAttribute("site", item.SiteName),
+                    new XAttribute("protocol", "http"), new XAttribute("information", item.Information))))).Save(path);
+                ApplicationLog.Write("IIS porta 80", "Backup: " + path);
+
+                foreach (dynamic site in ((dynamic)manager).Sites)
+                    for (int index = (int)site.Bindings.Count - 1; index >= 0; index--)
+                    {
+                        dynamic binding = site.Bindings[index];
+                        if (IsHttp80((string)binding.Protocol, (string)binding.BindingInformation))
+                            site.Bindings.RemoveAt(index);
+                    }
+                ((dynamic)manager).CommitChanges();
+                if (Http80().Count != 0)
+                    throw new InvalidOperationException("IIS non ha confermato la rimozione. Backup: " + path);
+                return path;
+            }
+        }
+
+        public static IisBinding ValidateNewHttps(IisSite site, string host)
+        {
+            if (!InputParser.ValidDomain(host) || host.IndexOf('.') < 0)
+                throw new InvalidOperationException("Inserire un dominio DNS pubblico, senza wildcard.");
+            if (!Sites().Any(item => item.Id == site.Id && string.Equals(item.Name, site.Name, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Il sito IIS selezionato non esiste più.");
+            if (List().Any(item => item.Port == 443 && string.Equals(item.Host, host, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Esiste già un binding HTTPS per questo dominio sulla porta 443.");
+            return new IisBinding { SiteId = site.Id, SiteName = site.Name, Host = host, Port = 443, Flags = 1,
+                Information = "*:443:" + host };
+        }
+
+        public static void AddHttps(IisBinding target, byte[] hash, string store)
+        {
+            ValidateNewHttps(new IisSite(target.SiteId, target.SiteName), target.Host);
+            using (IDisposable manager = OpenManager())
+            {
+                foreach (dynamic site in ((dynamic)manager).Sites)
+                {
+                    if ((long)site.Id != target.SiteId ||
+                        !string.Equals((string)site.Name, target.SiteName, StringComparison.OrdinalIgnoreCase)) continue;
+                    Type flagsType = manager.GetType().Assembly.GetType("Microsoft.Web.Administration.SslFlags", true);
+                    dynamic sni = Enum.ToObject(flagsType, 1);
+                    site.Bindings.Add(target.Information, hash, store, sni);
+                    ((dynamic)manager).CommitChanges();
+                    if (!SameCertificate(Resolve(target.Id), hash, store))
+                        throw new InvalidOperationException("IIS non ha confermato il nuovo binding HTTPS. Verificarlo in Gestione IIS.");
+                    return;
+                }
+            }
+            throw new InvalidOperationException("Sito IIS non trovato durante il salvataggio.");
+        }
         public static List<IisBinding> List()
         {
             using (IDisposable manager = OpenManager())

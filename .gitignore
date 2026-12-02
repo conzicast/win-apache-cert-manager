@@ -8,6 +8,7 @@ obj/
 GestioneCertificati.profiles.xml
 GestioneCertificatiIIS.profiles.xml
 acme-iis/
+backups/IIS-http80-*.xml
 *.log
 *.lock
 

@@ -42,6 +42,12 @@ namespace IisCertificati
             return IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners().Any(endpoint => endpoint.Port == port);
         }
 
+        internal static bool WaitUntilFree(int port)
+        {
+            for (int attempt = 0; attempt < 20 && IsListening(port); attempt++) Thread.Sleep(100);
+            return !IsListening(port);
+        }
+
         internal static string TokenFromPath(string rawUrl)
         {
             if (rawUrl == null || !rawUrl.StartsWith(Route, StringComparison.Ordinal)) return null;
@@ -87,8 +93,7 @@ namespace IisCertificati
         public void Dispose()
         {
             listener.Close();
-            for (int attempt = 0; attempt < 20 && IsListening(port); attempt++) Thread.Sleep(100);
-            if (IsListening(port))
+            if (!WaitUntilFree(port))
                 throw new InvalidOperationException("TCP " + port + " risulta ancora in ascolto dopo la challenge.");
             if (!worker.Wait(TimeSpan.FromSeconds(2)))
                 throw new TimeoutException("Arresto del listener challenge non confermato.");

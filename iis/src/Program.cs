@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using CertificatiWeb;
 
@@ -9,7 +10,7 @@ namespace IisCertificati
 {
     internal static class Program
     {
-        internal const string Version = "1.0.1";
+        internal const string Version = "1.1.0";
 
         [STAThread]
         private static int Main(string[] args)
@@ -31,6 +32,7 @@ namespace IisCertificati
         private readonly DataGridView table;
         private readonly Label status;
         private readonly Button save;
+        private bool issuing;
 
         public IisForm()
         {
@@ -53,10 +55,21 @@ namespace IisCertificati
             refresh.Click += delegate { LoadProfiles(); };
             Controls.Add(refresh);
 
+            Button create = new Button { Location = new Point(349, 444), Size = new Size(165, 34),
+                Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Text = "Crea certificato HTTPS" };
+            create.Click += async delegate { await CreateCertificate(); };
+            Controls.Add(create);
+
+            Button closePort = new Button { Location = new Point(524, 444), Size = new Size(165, 34),
+                Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Text = "Disattiva porta 80" };
+            closePort.Click += delegate { DisablePort80(); };
+            Controls.Add(closePort);
+
             status = new Label { Location = new Point(14, 483), Size = new Size(922, 26),
                 Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, AutoEllipsis = true };
             Controls.Add(status);
             Shown += delegate { LoadProfiles(); };
+            FormClosing += (sender, args) => { if (issuing) args.Cancel = true; };
         }
 
         private TextBox AddPath(string label, int top)
@@ -108,12 +121,97 @@ namespace IisCertificati
                     AddBinding(binding, profiles.Bindings.Contains(binding.Id), bindings);
                 foreach (string missing in profiles.Bindings.Except(bindings.Select(item => item.Id), StringComparer.OrdinalIgnoreCase))
                     table.Rows[table.Rows.Add(true, "—", missing, "—", "—", "—", "Binding assente da IIS")].Tag = missing;
-                status.Text = ChallengeListener.IsListening(80)
-                    ? "TCP 80 occupata: liberarla prima del primo rinnovo che richiede la challenge."
+                status.Text = ChallengeListener.IsListening(80) || IisBindings.Http80().Count > 0
+                    ? "TCP 80 da liberare prima dell'emissione o del rinnovo."
                     : "Seleziona i binding da rinnovare e salva la selezione.";
                 save.Enabled = true;
             }
             catch (Exception exception) { ShowError("Lettura IIS", exception); }
+        }
+
+        private void DisablePort80()
+        {
+            try
+            {
+                List<IisBinding> bindings = IisBindings.Http80();
+                if (bindings.Count > 0)
+                {
+                    string summary = string.Join(Environment.NewLine, bindings.Select(item => item.SiteName + "   " + item.Information));
+                    using (Form dialog = new Form { Text = "Rimuovi binding HTTP sulla porta 80",
+                        ClientSize = new Size(665, 370), StartPosition = FormStartPosition.CenterParent,
+                        FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false })
+                    {
+                        dialog.Controls.Add(new Label { Location = new Point(14, 14), Size = new Size(635, 50),
+                            Text = "Questi siti smetteranno di rispondere in HTTP sulla porta 80, inclusi eventuali redirect. " +
+                                "Prima della rimozione l'app salva l'elenco dei binding di seguito." });
+                        dialog.Controls.Add(new TextBox { Location = new Point(14, 68), Size = new Size(635, 245),
+                            ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, Text = summary });
+                        AddDialogButtons(dialog, "Disattiva porta 80");
+                        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    }
+                }
+
+                string backup = IisRenewal.Exclusive(() => IisBindings.DisableHttp80(bindings));
+                LoadProfiles();
+                bool free = ChallengeListener.WaitUntilFree(80);
+                status.Text = free ? "Porta TCP 80 chiusa." : "TCP 80 ancora occupata. Verificare gli altri listener del server.";
+                ApplicationLog.Write("IIS porta 80", status.Text);
+                MessageBox.Show(this, status.Text + (backup == null ? "" : Environment.NewLine + "Backup: " + backup),
+                    "Porta 80", MessageBoxButtons.OK, free ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (Exception exception) { ShowError("Porta 80", exception); }
+        }
+
+        private async Task CreateCertificate()
+        {
+            try
+            {
+                List<IisSite> sites = IisBindings.Sites();
+                if (sites.Count == 0) throw new InvalidOperationException("Creare prima il sito in Gestione IIS.");
+                IisSite selected;
+                string host;
+                using (Form dialog = new Form { Text = "Crea certificato HTTPS",
+                    ClientSize = new Size(540, 200), StartPosition = FormStartPosition.CenterParent,
+                    FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false })
+                {
+                    ComboBox site = new ComboBox { Location = new Point(150, 16), Size = new Size(372, 26),
+                        DropDownStyle = ComboBoxStyle.DropDownList, DataSource = sites };
+                    TextBox domain = new TextBox { Location = new Point(150, 56), Size = new Size(372, 26) };
+                    dialog.Controls.Add(new Label { Text = "Sito IIS esistente", Location = new Point(14, 19), AutoSize = true });
+                    dialog.Controls.Add(new Label { Text = "Dominio pubblico", Location = new Point(14, 59), AutoSize = true });
+                    dialog.Controls.Add(new Label { Text = "Crea un binding HTTPS SNI sulla 443 e lo registra per i rinnovi.",
+                        Location = new Point(14, 100), Size = new Size(508, 35) });
+                    dialog.Controls.Add(site);
+                    dialog.Controls.Add(domain);
+                    AddDialogButtons(dialog, "Crea certificato");
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    selected = (IisSite)site.SelectedItem;
+                    host = domain.Text.Trim().ToLowerInvariant();
+                }
+
+                string acmePath = le64.Text.Trim();
+                string opensslPath = openssl.Text.Trim();
+                issuing = true;
+                Enabled = false;
+                status.Text = "Emissione in corso per " + host + "…";
+                await Task.Factory.StartNew(() => IisRenewal.Create(selected, host, acmePath, opensslPath));
+                LoadProfiles();
+                status.Text = "HTTPS creato per " + host + ". Rinnovo registrato.";
+            }
+            catch (Exception exception) { ShowError("Emissione IIS", exception); }
+            finally { issuing = false; Enabled = true; }
+        }
+
+        private static void AddDialogButtons(Form dialog, string action)
+        {
+            Button proceed = new Button { Location = new Point(dialog.ClientSize.Width - 284, dialog.ClientSize.Height - 44),
+                Size = new Size(153, 32), Text = action, DialogResult = DialogResult.OK };
+            Button cancel = new Button { Location = new Point(dialog.ClientSize.Width - 121, dialog.ClientSize.Height - 44),
+                Size = new Size(105, 32), Text = "Annulla", DialogResult = DialogResult.Cancel };
+            dialog.Controls.Add(proceed);
+            dialog.Controls.Add(cancel);
+            dialog.AcceptButton = cancel;
+            dialog.CancelButton = cancel;
         }
 
         private void AddBinding(IisBinding binding, bool selected, List<IisBinding> all)

@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI IIS 1.0.1
+GESTIONE CERTIFICATI IIS 1.1.0
 ==============================
 
 REQUISITI
@@ -26,17 +26,26 @@ CONFIGURAZIONE
 4. Verificare che ogni nome pubblico punti al server e che firewall, NAT e
    bilanciatori lascino arrivare HTTP-01 verso la porta 80. Controllare anche
    eventuali record AAAA.
-5. TCP 80 deve essere libera a riposo. Controllare i binding HTTP dei siti e
-   gli altri servizi. Eventuali binding su porta 80 vanno migrati a parte
-   dopo aver verificato le dipendenze, inclusi i redirect verso HTTPS.
+5. TCP 80 deve essere libera a riposo. Il pulsante "Disattiva porta 80"
+   elenca tutti i binding HTTP IIS su TCP 80 e li rimuove dopo conferma.
+   Gli URL HTTP e gli eventuali redirect su quella porta cessano di funzionare.
+   Prima della modifica viene creato backups\IIS-http80-*.xml accanto all'EXE:
+   per ripristinare, ricreare in Gestione IIS i binding elencati nel backup
+   con sito, indirizzo IP, porta e nome host originali. Se un altro servizio
+   occupa la porta, l'app lo segnala e lascia inalterato quel servizio.
 6. Pianificare AggiornaCertificatiIIS.bat ogni giorno tramite Utilita di
    pianificazione, con privilegi piu elevati, anche senza accesso interattivo.
    Usare il percorso assoluto del batch nella cartella protetta.
 
-RINNOVO E VERIFICA
+PRIMA EMISSIONE, RINNOVO E VERIFICA
+
+Per un sito IIS esistente, premere "Crea certificato HTTPS", scegliere il
+sito e inserire il dominio pubblico. Dopo la challenge, l'app aggiunge un
+binding HTTPS SNI su TCP 443 e lo registra per i rinnovi. Per un dominio
+gia configurato sulla 443, usare la selezione dei binding esistenti.
 
 Il batch controlla la scadenza del certificato attualmente associato a ciascun
-binding. Entro 20 giorni, apre un listener HTTP temporaneo tramite HTTP.sys
+binding. Entro 20 giorni, come per la prima emissione, apre un listener HTTP temporaneo tramite HTTP.sys
 per il solo percorso /.well-known/acme-challenge/ e per il nome in verifica.
 Il listener viene chiuso al termine della richiesta ACME, anche in caso di
 errore. Se un altro processo e in ascolto su TCP 80 il rinnovo si ferma.

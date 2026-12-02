@@ -117,6 +117,28 @@ namespace IisCertificati
             return expiryUtc <= nowUtc.AddDays(RenewalDays);
         }
 
+        public static void Create(IisSite site, string host, string le64, string openssl)
+        {
+            Exclusive(() =>
+            {
+                IisProfiles settings = IisProfiles.Load();
+                settings.Le64 = le64;
+                settings.OpenSsl = openssl;
+                settings.ValidateTools();
+                IisBinding binding = IisBindings.ValidateNewHttps(site, host);
+                ObtainAndInstall(settings, binding, null);
+                settings.Bindings.Add(binding.Id);
+                try { settings.Save(); }
+                catch (Exception exception)
+                {
+                    throw new InvalidOperationException("HTTPS creato. Per attivare i rinnovi selezionare il nuovo binding e salvare. " +
+                        exception.Message, exception);
+                }
+                ApplicationLog.Write("IIS emissione", host + ": HTTPS configurato e rinnovo registrato.");
+                return true;
+            });
+        }
+
         private static void Renew(IisProfiles settings, IisBinding binding)
         {
             DateTime oldExpiry = IisBindings.ReadExpiration(binding).ToUniversalTime();
@@ -126,6 +148,17 @@ namespace IisCertificati
                 return;
             }
 
+            ObtainAndInstall(settings, binding, oldExpiry);
+            ApplicationLog.Write("IIS rinnovi", binding.Host + ": binding HTTPS aggiornato. Scadenza " +
+                IisBindings.ReadExpiration(IisBindings.Resolve(binding.Id)).ToString("dd/MM/yyyy HH:mm"));
+        }
+
+        private static void ObtainAndInstall(IisProfiles settings, IisBinding binding, DateTime? oldExpiry)
+        {
+            if (IisBindings.Http80().Count > 0)
+                throw new InvalidOperationException("IIS ha binding HTTP sulla porta 80. Usare Disattiva porta 80 dopo aver controllato i siti coinvolti.");
+            if (ChallengeListener.IsListening(AcmePort))
+                throw new InvalidOperationException("TCP 80 è già in ascolto. Verificare gli altri servizi del server.");
             string state = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "acme-iis");
             Directory.CreateDirectory(state);
             string folder = Path.Combine(state, binding.Host.ToLowerInvariant());
@@ -136,11 +169,13 @@ namespace IisCertificati
                 Issue(settings, binding.Host, state, folder, certificate, key);
 
             CertificateInspector.ValidateDomainsAndDates(certificate, new[] { binding.Host });
-            if (ReadExpiryUtc(certificate) <= oldExpiry)
+            if (oldExpiry.HasValue && ReadExpiryUtc(certificate) <= oldExpiry.Value)
                 throw new InvalidOperationException("Il nuovo certificato non estende la validità del binding.");
-            IisCertificateInstaller.Install(settings.OpenSsl, binding, certificate, key, folder);
-            ApplicationLog.Write("IIS rinnovi", binding.Host + ": binding HTTPS aggiornato. Scadenza " +
-                IisBindings.ReadExpiration(IisBindings.Resolve(binding.Id)).ToString("dd/MM/yyyy HH:mm"));
+            IisCertificateInstaller.Install(settings.OpenSsl, certificate, key, folder, (hash, store) =>
+            {
+                if (oldExpiry.HasValue) IisBindings.Update(binding, hash, store);
+                else IisBindings.AddHttps(binding, hash, store);
+            });
         }
 
         private static DateTime ReadExpiryUtc(string path)
@@ -187,7 +222,7 @@ namespace IisCertificati
     {
         private const string Store = "My";
 
-        public static void Install(string openssl, IisBinding binding, string certificate, string key, string workFolder)
+        public static void Install(string openssl, string certificate, string key, string workFolder, Action<byte[], string> applyBinding)
         {
             string pfx = Path.Combine(workFolder, Guid.NewGuid().ToString("N") + ".pfx");
             string password = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -210,7 +245,7 @@ namespace IisCertificati
                     personal.Open(OpenFlags.ReadWrite);
                     personal.Add(persisted);
                 }
-                IisBindings.Update(binding, leafHash, Store);
+                applyBinding(leafHash, Store);
             }
             finally
             {
