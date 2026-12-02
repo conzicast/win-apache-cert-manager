@@ -18,7 +18,7 @@ set "RESULT=%ERRORLEVEL%"
 if "%RESULT%"=="0" (
     echo Controllo completato correttamente.
 ) else (
-    echo Controllo concluso con errori. Consultare C:\server\ssl-le64\log.
+    echo Controllo concluso con errori. Consultare "%~dp0rinnovi.log".
 )
 
 exit /b %RESULT%

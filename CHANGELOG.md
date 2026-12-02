@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0 - 2026-12-02
+
+- Porta TCP 80 chiusa normalmente e aperta al servizio Apache solo durante le challenge HTTP-01.
+- Aggiunto il pulsante **Disattiva porta 80** per le installazioni esistenti, con backup delle configurazioni modificate.
+- Il controllo periodico verifica la scadenza del certificato installato prima di aprire la porta.
+
 ## 2.0.2 - 2026-10-12
 
 - Documentato il ruolo centrale di `le64.exe` nell'emissione e nel rinnovo dei certificati.

@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.0.2**
+Versione corrente: **2.1.0**
 
 Applicazione Windows x64 con interfaccia grafica per creare e rinnovare certificati HTTPS su installazioni Apache configurabili.
 
@@ -19,7 +19,7 @@ La verifica dei domini SAN viene eseguita direttamente tramite .NET, senza richi
 - uno o più domini, uno per riga;
 - cartella completa del sito;
 - cartella di destinazione di certificato e chiave;
-- processo Apache selezionato tra quelli `httpd.exe` attivi;
+- servizio Windows Apache selezionato tra quelli attivi;
 - `openssl.exe`;
 - `le64.exe`;
 - file `httpd-vhosts.conf`.
@@ -32,10 +32,10 @@ Il primo dominio diventa `ServerName`. Gli altri diventano `ServerAlias` e vengo
 
 Durante la prima configurazione l'applicazione:
 
-1. attiva il VirtualHost HTTP e riavvia Apache;
+1. riavvia il servizio Apache con un listener e un VirtualHost HTTP temporanei;
 2. esegue il `le64.exe` selezionato, passando tutti i domini, la cartella `.well-known\acme-challenge` e i percorsi di account, CSR, chiave e certificato;
 3. lascia che `le64.exe` crei il file della challenge, richieda a Let's Encrypt la verifica HTTP-01 sulla porta 80 e generi il certificato;
-4. verifica con .NET e OpenSSL il certificato prodotto, lo installa nella cartella scelta e attiva HTTPS.
+4. richiude la porta 80, verifica con .NET e OpenSSL il certificato prodotto, lo installa nella cartella scelta e attiva HTTPS.
 
 Anche `AggiornaCertificati.bat` richiama indirettamente lo stesso `le64.exe`, tramite il percorso salvato in `GestioneCertificati.profiles.xml`. La richiesta di rinnovo usa una soglia di 20 giorni.
 
@@ -45,20 +45,22 @@ Anche `AggiornaCertificati.bat` richiama indirettamente lo stesso `le64.exe`, tr
 
 1. Valida domini, cartelle, eseguibili e configurazione Apache corrente.
 2. Crea il backup di VirtualHost ed eventuali certificati precedenti.
-3. Aggiunge il VirtualHost HTTP sulla porta 80.
-4. Verifica la configurazione e riavvia l'Apache selezionato.
+3. Disattiva le direttive `Listen` sulla porta 80 nei file di configurazione attivi. Salva un backup accanto a ogni file modificato.
+4. Verifica la configurazione e avvia il servizio Apache con la porta 80 e il VirtualHost HTTP temporanei.
 5. Avvia `le64.exe`, che esegue la challenge ACME HTTP-01 dalla cartella `.well-known\acme-challenge` del sito e richiede il certificato a Let's Encrypt.
-6. Verifica tutti i domini SAN, validità temporale e corrispondenza tra certificato e chiave.
+6. Riavvia il servizio per chiudere la porta 80, anche in caso di errore ACME. Verifica i domini SAN, la validità temporale e la corrispondenza tra certificato e chiave.
 7. Installa certificato e chiave nella cartella selezionata.
 8. Aggiunge il VirtualHost HTTPS sulla porta 443.
 9. Verifica e riavvia nuovamente l'Apache selezionato.
 10. Salva il profilo necessario al rinnovo periodico.
 
-Se una fase fallisce, ripristina `httpd-vhosts.conf`, certificato e chiave precedenti e tenta il riavvio con la configurazione ripristinata.
+Se l'installazione HTTPS fallisce, ripristina il VirtualHost e i certificati precedenti mantenendo la porta 80 disattivata.
 
 ## Selezione Apache
 
-L'elenco mostra PID, eventuale nome del servizio Windows ed eseguibile completo. Se il processo è associato a un servizio, test e riavvio usano quel nome con `httpd.exe -n`. Se WMI non riesce ad associare il servizio, viene usato l'eseguibile selezionato senza `-n`.
+Selezionare un Apache in esecuzione come **servizio Windows**. Per applicare subito la regola a un'installazione esistente, selezionare il servizio e il file VirtualHost e premere **Disattiva porta 80**. La modifica vale per tutti i siti su quell'istanza. L'app verifica la configurazione e usa arresto e avvio del servizio quando cambia il listener. Durante il cambio anche HTTPS subisce una breve interruzione. Se manca un listener 443, l'app aggiunge `Listen 443 https` al file VirtualHost scelto.
+
+Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo separato tenta la chiusura anche se l'app viene terminata. Se la porta 80 resta occupata da un altro processo, viene segnalato un errore. La gestione riguarda Apache sul server Windows. L'inoltro e le regole di rete devono consentire l'HTTP-01 quando Apache è in ascolto.
 
 ## Rinnovo periodico
 
@@ -70,7 +72,7 @@ Tenere nella stessa cartella:
 
 Pianificare `AggiornaCertificati.bat` giornalmente con **Esegui con i privilegi più elevati**. Ogni profilo conserva domini, cartelle, Apache, OpenSSL, le64 e file VirtualHost scelti.
 
-Il rinnovo usa una soglia di 20 giorni. Se è troppo presto, non sostituisce file e non riavvia Apache.
+Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro la soglia di 20 giorni. Un controllo anticipato lascia la porta 80 chiusa. Gli errori dei profili sono registrati in `rinnovi.log` accanto all'applicazione.
 
 ## Prerequisiti esterni
 
