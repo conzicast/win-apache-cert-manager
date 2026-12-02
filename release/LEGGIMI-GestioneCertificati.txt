@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.1
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.2
 ============================================
 
 COMPATIBILITA
@@ -37,9 +37,9 @@ ACME. le64.exe crea la challenge HTTP-01 sulla porta 80, richiede la verifica
 a Let's Encrypt e salva certificato e chiave di lavoro.
 
 le64.exe non e incluso: deve essere gia presente sul server. Il percorso
-proposto e C:\server\ssl-le64\le64.exe, ma puo essere cambiato. Nella cartella
-di le64.exe vengono salvati anche i log gestione_*.log e comandi_*.log. Il log
-dei comandi mostra la riga completa di le64.exe realmente eseguita.
+proposto e C:\server\ssl-le64\le64.exe, ma puo essere cambiato. I file di
+lavoro ACME restano nella cartella di le64.exe. Il log mensile registra i
+comandi usati per configurare il sito.
 
 FLUSSO
 ------
@@ -62,8 +62,9 @@ VirtualHost, certificato e chiave precedenti.
 RINNOVO PERIODICO
 -----------------
 
-Il pulsante "Certificati registrati" mostra i profili presenti nel file XML con
-dominio principale, altri domini e percorso del certificato, in sola lettura.
+Il pulsante "Certificati registrati" mostra domini, percorso del certificato,
+scadenza in ora locale e giorni interi rimanenti. Segnala i certificati scaduti
+e i file mancanti o illeggibili.
 
 Tenere GestioneCertificati.exe e AggiornaCertificati.bat nella stessa cartella.
 Dopo una configurazione riuscita viene creato automaticamente anche:
@@ -76,8 +77,11 @@ Serve al batch per ricordare le scelte effettuate per ciascun sito.
 AggiornaCertificati.bat richiama GestioneCertificati.exe in modalita rinnovo;
 l'eseguibile usa per ogni profilo il percorso di le64.exe salvato nel file XML.
 La porta resta chiusa durante i controlli anticipati. Il rinnovo viene richiesto
-quando mancano 20 giorni o meno alla scadenza. Gli errori dei profili sono
-registrati in rinnovi.log accanto all'eseguibile.
+quando mancano 20 giorni o meno alla scadenza.
+
+La cartella logs viene creata accanto all'eseguibile. Ogni mese ha un file
+GestioneCertificati-AAAA-MM.log con gli esiti di lettura, configurazione e
+rinnovo.
 
 Pianificare AggiornaCertificati.bat ogni giorno tramite Utilita di
 pianificazione, selezionando "Esegui con i privilegi piu elevati".

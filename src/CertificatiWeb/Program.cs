@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -17,15 +19,15 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.1.0")]
-[assembly: AssemblyFileVersion("2.1.1.0")]
-[assembly: AssemblyInformationalVersion("2.1.1")]
+[assembly: AssemblyVersion("2.1.2.0")]
+[assembly: AssemblyFileVersion("2.1.2.0")]
+[assembly: AssemblyInformationalVersion("2.1.2")]
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.1";
+        public const string Version = "2.1.2";
     }
 
     internal static class Program
@@ -44,6 +46,7 @@ namespace CertificatiWeb
 
             if (args.Length == 4 && args[0] == "--challenge-guard")
                 return ChallengeGuard.Watch(args);
+            ApplicationLog.Write("Applicazione", "Avvio " + AppInfo.Version);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
@@ -309,12 +312,14 @@ namespace CertificatiWeb
             try { profiles = RenewalProfiles.Load(); }
             catch (Exception exception)
             {
+                ApplicationLog.Write(title, exception.Message);
                 MessageBox.Show(this, "Impossibile leggere il file dei rinnovi." + Environment.NewLine +
                     RenewalProfiles.PathName + Environment.NewLine + exception.Message, title,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
+            ApplicationLog.Write(title, "Profili letti dall'XML: " + profiles.Count);
             if (profiles.Count == 0)
             {
                 MessageBox.Show(this, "Nessun certificato registrato per il rinnovo automatico." +
@@ -350,8 +355,13 @@ namespace CertificatiWeb
                     return true;
                 }));
                 Report("Porta TCP 80 chiusa.");
+                ApplicationLog.Write("Porta 80", "Porta TCP 80 chiusa per " + apache.ServiceName);
             }
-            catch (Exception exception) { Report("ERRORE: " + exception.Message); }
+            catch (Exception exception)
+            {
+                ApplicationLog.Write("Porta 80", exception.Message);
+                Report("ERRORE: " + exception.Message);
+            }
             finally { SetRunning(false); }
         }
 
@@ -432,8 +442,6 @@ namespace CertificatiWeb
         private const int TimeoutMilliseconds = 900000;
         private readonly Encoding utf8 = new UTF8Encoding(false);
         private Action<string> reporter;
-        private string operationLog;
-        private string commandLog;
 
         public OperationResult Configure(ProvisioningRequest request, Action<string> statusReporter)
         {
@@ -441,18 +449,14 @@ namespace CertificatiWeb
             try
             {
                 RequestValidator.Validate(request);
-                string leFolder = Path.GetDirectoryName(request.Le64Executable);
-                string logFolder = Path.Combine(leFolder, "log");
-                Directory.CreateDirectory(logFolder);
                 string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
-                operationLog = Path.Combine(logFolder, "gestione_" + stamp + ".log");
-                commandLog = Path.Combine(logFolder, "comandi_" + stamp + ".log");
+                ApplicationLog.Write("Configurazione", "Siti richiesti: " + string.Join(", ", request.Domains.ToArray()));
                 return ApachePort80.Exclusive(() => ConfigureProtected(request, stamp));
             }
             catch (Exception exception)
             {
                 Report("ERRORE: " + exception.Message);
-                return OperationResult.Fail(exception.Message, operationLog);
+                return OperationResult.Fail(exception.Message, ApplicationLog.PathName);
             }
         }
 
@@ -576,21 +580,18 @@ namespace CertificatiWeb
         {
             CommandResult result = ProcessRunner.Run(executable, arguments, TimeoutMilliseconds);
             StringBuilder log = new StringBuilder();
-            log.AppendLine("------------------------------------------------------------");
-            log.AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             log.AppendLine(executable + " " + arguments);
             log.AppendLine("ExitCode=" + result.ExitCode);
             log.AppendLine(result.Output);
             log.AppendLine(result.Error);
-            File.AppendAllText(commandLog, log.ToString(), utf8);
+            ApplicationLog.Write("Comando", log.ToString().TrimEnd());
             return result;
         }
 
         private void Report(string message)
         {
             if (reporter != null) reporter(message);
-            if (!string.IsNullOrEmpty(operationLog))
-                File.AppendAllText(operationLog, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] " + message + Environment.NewLine, utf8);
+            ApplicationLog.Write("Configurazione", message);
         }
 
         private static void Restore(string destination, string backup, bool existed)
@@ -747,13 +748,19 @@ namespace CertificatiWeb
             table.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
             table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dominio principale", FillWeight = 90 });
             table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Altri domini", FillWeight = 105 });
-            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Certificato installato (percorso)", FillWeight = 180 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Percorso certificato", FillWeight = 150 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Scadenza locale", FillWeight = 105, MinimumWidth = 100 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Giorni rimanenti", FillWeight = 100, MinimumWidth = 95 });
 
+            DateTime nowUtc = DateTime.UtcNow;
             foreach (RenewalProfile profile in profiles.OrderBy(item => item.PrimaryDomain, StringComparer.OrdinalIgnoreCase))
             {
                 string aliases = string.Join(", ", profile.Domains.Where(domain =>
                     !string.Equals(domain, profile.PrimaryDomain, StringComparison.OrdinalIgnoreCase)).ToArray());
-                table.Rows.Add(profile.PrimaryDomain, aliases, profile.CertificatePath);
+                string expires;
+                string remaining;
+                ReadExpiration(profile, nowUtc, out expires, out remaining);
+                table.Rows.Add(profile.PrimaryDomain, aliases, profile.CertificatePath, expires, remaining);
             }
             Controls.Add(table);
 
@@ -778,6 +785,67 @@ namespace CertificatiWeb
             };
             Controls.Add(close);
             CancelButton = close;
+        }
+
+        private static void ReadExpiration(RenewalProfile profile, DateTime nowUtc, out string expires, out string remaining)
+        {
+            expires = "—";
+            try
+            {
+                if (string.IsNullOrWhiteSpace(profile.CertificatePath))
+                    throw new FileNotFoundException("Percorso del certificato assente nell'XML.");
+                using (X509Certificate2 certificate = new X509Certificate2(File.ReadAllBytes(profile.CertificatePath)))
+                {
+                    DateTime expiration = certificate.NotAfter;
+                    expires = expiration.ToString("dd/MM/yyyy HH:mm");
+                    TimeSpan timeLeft = expiration.ToUniversalTime() - nowUtc;
+                    remaining = timeLeft <= TimeSpan.Zero ? "0 (scaduto)" :
+                        timeLeft.Days == 0 ? "0 (< 24 ore)" : timeLeft.Days.ToString();
+                }
+            }
+            catch (Exception exception)
+            {
+                if (!(exception is IOException || exception is CryptographicException ||
+                    exception is UnauthorizedAccessException || exception is ArgumentException ||
+                    exception is NotSupportedException || exception is System.Security.SecurityException)) throw;
+                remaining = exception is FileNotFoundException || exception is DirectoryNotFoundException
+                    ? "File mancante" : "File illeggibile";
+                ApplicationLog.Write("Certificati registrati", profile.PrimaryDomain + ": " + remaining + ". " + exception.Message);
+            }
+        }
+    }
+
+    internal static class ApplicationLog
+    {
+        private static readonly Encoding Utf8 = new UTF8Encoding(false);
+
+        public static string PathName
+        {
+            get { return PathFor(DateTime.Now); }
+        }
+
+        private static string PathFor(DateTime timestamp)
+        {
+            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs",
+                "GestioneCertificati-" + timestamp.ToString("yyyy-MM", CultureInfo.InvariantCulture) + ".log");
+        }
+
+        public static void Write(string area, string message)
+        {
+            DateTime timestamp = DateTime.Now;
+            string path = PathFor(timestamp);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.AppendAllText(path, "[" + timestamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "] [" + area + "] " +
+                    message + Environment.NewLine, Utf8);
+            }
+            catch (Exception exception)
+            {
+                // Diagnostics must not interrupt a certificate or Apache operation.
+                if (!(exception is IOException || exception is UnauthorizedAccessException ||
+                    exception is System.Security.SecurityException)) throw;
+            }
         }
     }
 
@@ -813,32 +881,44 @@ namespace CertificatiWeb
             try
             {
                 List<RenewalProfile> profiles = RenewalProfiles.Load();
-                if (profiles.Count == 0) return false;
+                if (profiles.Count == 0)
+                {
+                    ApplicationLog.Write("Rinnovi", "Nessun profilo presente in " + RenewalProfiles.PathName);
+                    return false;
+                }
+                ApplicationLog.Write("Rinnovi", "Controllo avviato. Profili: " + profiles.Count);
                 bool success = true;
                 foreach (RenewalProfile profile in profiles)
                 {
-                    try { ApachePort80.Exclusive(() => { Renew(profile); return true; }); }
+                    try
+                    {
+                        bool renewed = ApachePort80.Exclusive(() => Renew(profile));
+                        ApplicationLog.Write("Rinnovi", profile.PrimaryDomain +
+                            (renewed ? ": certificato aggiornato." : ": certificato non ancora da rinnovare."));
+                    }
                     catch (Exception exception)
                     {
                         success = false;
-                        try { File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rinnovi.log"),
-                            DateTime.Now.ToString("s") + " " + profile.PrimaryDomain + ": " + exception.Message + Environment.NewLine); }
-                        catch (IOException) { }
+                        ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": " + exception.Message);
                     }
                 }
                 return success;
             }
-            catch { return false; }
+            catch (Exception exception)
+            {
+                ApplicationLog.Write("Rinnovi", exception.Message);
+                return false;
+            }
         }
 
-        private static void Renew(RenewalProfile profile)
+        private static bool Renew(RenewalProfile profile)
         {
             ProvisioningRequest request = profile.Request();
             RequestValidator.Validate(request);
             ApachePort80 port = new ApachePort80(request, ProcessRunner.RunDefault);
             port.EnsureClosed();
             RequestValidator.FileExists(profile.CertificatePath, "Certificato installato");
-            if (!RenewalDue(profile.CertificatePath)) return;
+            if (!RenewalDue(profile.CertificatePath)) return false;
             string id = InputParser.Identifier(profile.PrimaryDomain);
             string leFolder = Path.GetDirectoryName(request.Le64Executable);
             string workCert = Path.Combine(leFolder, "certificate_" + id + ".crt");
@@ -860,8 +940,10 @@ namespace CertificatiWeb
                 string marker = "# BEGIN GESTIONE-CERTIFICATI HTTP " + profile.PrimaryDomain;
                 string temporaryVhost = existing.Contains(marker + "\r\n") || existing.Contains(marker + "\n")
                     ? null : VirtualHosts.BuildHttp(request.Domains, request.SiteFolder, id);
+                ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": apertura temporanea della porta 80 per la challenge.");
                 CommandResult result = port.DuringChallenge(temporaryVhost,
                     () => ProcessRunner.Run(request.Le64Executable, args, 900000));
+                ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": challenge conclusa e porta 80 chiusa. Codice le64: " + result.ExitCode);
                 if (result.ExitCode != 100 &&
                     (result.Combined.IndexOf("Too early for renewal", StringComparison.OrdinalIgnoreCase) < 0
                         || !File.Exists(workCert) || RenewalDue(workCert)))
@@ -898,6 +980,7 @@ namespace CertificatiWeb
                 try { ApacheCommands.Restart(request, ProcessRunner.RunDefault); } catch { }
                 throw;
             }
+            return true;
         }
 
         private static bool RenewalDue(string path)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.2
+
+- Mostrate data di scadenza e giorni residui dei certificati registrati.
+- Riuniti i log applicativi in un file mensile nella cartella `logs` accanto all'eseguibile.
+
 ## 2.1.1
 
 - Aggiunto **Certificati registrati** per consultare i profili di rinnovo salvati nell'XML.

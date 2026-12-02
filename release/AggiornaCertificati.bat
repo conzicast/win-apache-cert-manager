@@ -18,7 +18,7 @@ set "RESULT=%ERRORLEVEL%"
 if "%RESULT%"=="0" (
     echo Controllo completato correttamente.
 ) else (
-    echo Controllo concluso con errori. Consultare "%~dp0rinnovi.log".
+    echo Controllo concluso con errori. Consultare "%~dp0logs\GestioneCertificati-AAAA-MM.log".
 )
 
 exit /b %RESULT%

@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.1**
+Versione corrente: **2.1.2**
 
 Applicazione Windows x64 con interfaccia grafica per creare e rinnovare certificati HTTPS su installazioni Apache configurabili.
 
@@ -39,7 +39,7 @@ Durante la prima configurazione l'applicazione:
 
 Anche `AggiornaCertificati.bat` richiama indirettamente lo stesso `le64.exe`, tramite il percorso salvato in `GestioneCertificati.profiles.xml`. La richiesta di rinnovo usa una soglia di 20 giorni.
 
-`le64.exe` non è incluso nel repository: deve essere già presente sul server. Il percorso proposto dall'interfaccia è `C:\server\ssl-le64\le64.exe`, ma può essere cambiato. I file di lavoro ACME e i log `gestione_*.log` e `comandi_*.log` vengono salvati nella cartella di `le64.exe`; nel log dei comandi è visibile la riga completa realmente eseguita.
+`le64.exe` non è incluso nel repository e deve essere già presente sul server. Il percorso proposto dall'interfaccia è `C:\server\ssl-le64\le64.exe` e può essere cambiato. I file di lavoro ACME restano nella cartella di `le64.exe`. Il log mensile registra i comandi usati per configurare il sito.
 
 ## Procedura automatica
 
@@ -64,7 +64,7 @@ Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo sep
 
 ## Rinnovo periodico
 
-Il pulsante **Certificati registrati** mostra i profili presenti nell'XML con dominio principale, altri domini e percorso del certificato. La consultazione è in sola lettura.
+Il pulsante **Certificati registrati** mostra i profili nell'XML e legge dai file dei certificati la scadenza (ora locale) e i giorni interi rimanenti. I certificati scaduti e i file mancanti o illeggibili sono indicati nell'elenco. La consultazione è in sola lettura.
 
 Tenere nella stessa cartella:
 
@@ -74,7 +74,9 @@ Tenere nella stessa cartella:
 
 Pianificare `AggiornaCertificati.bat` giornalmente con **Esegui con i privilegi più elevati**. Ogni profilo conserva domini, cartelle, Apache, OpenSSL, le64 e file VirtualHost scelti.
 
-Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro la soglia di 20 giorni. Un controllo anticipato lascia la porta 80 chiusa. Gli errori dei profili sono registrati in `rinnovi.log` accanto all'applicazione.
+Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro la soglia di 20 giorni. Un controllo anticipato lascia la porta 80 chiusa.
+
+L'app crea la cartella `logs` accanto all'eseguibile e scrive un file al mese, per esempio `GestioneCertificati-2026-12.log`. Contiene gli esiti della lettura dei certificati, della configurazione e dei rinnovi.
 
 ## Prerequisiti esterni
 
