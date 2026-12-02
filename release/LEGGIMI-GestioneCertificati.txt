@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.0
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.1
 ============================================
 
 COMPATIBILITA
@@ -61,6 +61,9 @@ VirtualHost, certificato e chiave precedenti.
 
 RINNOVO PERIODICO
 -----------------
+
+Il pulsante "Certificati registrati" mostra i profili presenti nel file XML con
+dominio principale, altri domini e percorso del certificato, in sola lettura.
 
 Tenere GestioneCertificati.exe e AggiornaCertificati.bat nella stessa cartella.
 Dopo una configurazione riuscita viene creato automaticamente anche:

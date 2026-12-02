@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.0**
+Versione corrente: **2.1.1**
 
 Applicazione Windows x64 con interfaccia grafica per creare e rinnovare certificati HTTPS su installazioni Apache configurabili.
 
@@ -63,6 +63,8 @@ Selezionare un Apache in esecuzione come **servizio Windows**. Per applicare sub
 Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo separato tenta la chiusura anche se l'app viene terminata. Se la porta 80 resta occupata da un altro processo, viene segnalato un errore. La gestione riguarda Apache sul server Windows. L'inoltro e le regole di rete devono consentire l'HTTP-01 quando Apache è in ascolto.
 
 ## Rinnovo periodico
+
+Il pulsante **Certificati registrati** mostra i profili presenti nell'XML con dominio principale, altri domini e percorso del certificato. La consultazione è in sola lettura.
 
 Tenere nella stessa cartella:
 

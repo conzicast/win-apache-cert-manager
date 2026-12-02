@@ -17,15 +17,15 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.0.0")]
-[assembly: AssemblyFileVersion("2.1.0.0")]
-[assembly: AssemblyInformationalVersion("2.1.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyFileVersion("2.1.1.0")]
+[assembly: AssemblyInformationalVersion("2.1.1")]
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.0";
+        public const string Version = "2.1.1";
     }
 
     internal static class Program
@@ -63,6 +63,7 @@ namespace CertificatiWeb
         private readonly TextBox statusBox;
         private readonly Button configureButton;
         private readonly Button closePortButton;
+        private readonly Button registeredCertificatesButton;
         private readonly Button refreshButton;
         private bool running;
 
@@ -148,6 +149,15 @@ namespace CertificatiWeb
             };
             closePortButton.Click += ClosePortClick;
             Controls.Add(closePortButton);
+
+            registeredCertificatesButton = new Button
+            {
+                Location = new Point(580, 532),
+                Size = new Size(255, 40),
+                Text = "Certificati registrati"
+            };
+            registeredCertificatesButton.Click += ShowRegisteredCertificates;
+            Controls.Add(registeredCertificatesButton);
 
             AddLabel("Stato operazione", 586);
             statusBox = new TextBox
@@ -288,7 +298,33 @@ namespace CertificatiWeb
             running = value;
             configureButton.Enabled = !value;
             closePortButton.Enabled = !value;
+            registeredCertificatesButton.Enabled = !value;
             refreshButton.Enabled = !value;
+        }
+
+        private void ShowRegisteredCertificates(object sender, EventArgs e)
+        {
+            const string title = "Certificati registrati";
+            List<RenewalProfile> profiles;
+            try { profiles = RenewalProfiles.Load(); }
+            catch (Exception exception)
+            {
+                MessageBox.Show(this, "Impossibile leggere il file dei rinnovi." + Environment.NewLine +
+                    RenewalProfiles.PathName + Environment.NewLine + exception.Message, title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            if (profiles.Count == 0)
+            {
+                MessageBox.Show(this, "Nessun certificato registrato per il rinnovo automatico." +
+                    Environment.NewLine + RenewalProfiles.PathName, title,
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (Form dialog = new RegisteredCertificatesForm(profiles))
+                dialog.ShowDialog(this);
         }
 
         private async void ClosePortClick(object sender, EventArgs e)
@@ -684,6 +720,65 @@ namespace CertificatiWeb
 
         public static bool ValidDomain(string value) { return Domain.IsMatch(value ?? string.Empty); }
         public static string Identifier(string value) { return Regex.Replace((value ?? string.Empty).ToLowerInvariant(), "[^a-z0-9]", string.Empty); }
+    }
+
+    internal sealed class RegisteredCertificatesForm : Form
+    {
+        public RegisteredCertificatesForm(List<RenewalProfile> profiles)
+        {
+            Text = "Certificati registrati per il rinnovo (" + profiles.Count + ")";
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+            ClientSize = new Size(850, 330);
+            MinimumSize = new Size(560, 240);
+
+            DataGridView table = new DataGridView
+            {
+                Location = new Point(12, 12),
+                Size = new Size(826, 265),
+                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                ReadOnly = true,
+                AllowUserToAddRows = false,
+                AllowUserToDeleteRows = false,
+                RowHeadersVisible = false,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+                AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells
+            };
+            table.DefaultCellStyle.WrapMode = DataGridViewTriState.True;
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Dominio principale", FillWeight = 90 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Altri domini", FillWeight = 105 });
+            table.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Certificato installato (percorso)", FillWeight = 180 });
+
+            foreach (RenewalProfile profile in profiles.OrderBy(item => item.PrimaryDomain, StringComparer.OrdinalIgnoreCase))
+            {
+                string aliases = string.Join(", ", profile.Domains.Where(domain =>
+                    !string.Equals(domain, profile.PrimaryDomain, StringComparison.OrdinalIgnoreCase)).ToArray());
+                table.Rows.Add(profile.PrimaryDomain, aliases, profile.CertificatePath);
+            }
+            Controls.Add(table);
+
+            TextBox source = new TextBox
+            {
+                Location = new Point(12, 292),
+                Size = new Size(710, 24),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                AccessibleName = "Percorso del file XML",
+                ReadOnly = true,
+                Text = RenewalProfiles.PathName
+            };
+            Controls.Add(source);
+
+            Button close = new Button
+            {
+                Location = new Point(738, 287),
+                Size = new Size(100, 30),
+                Anchor = AnchorStyles.Bottom | AnchorStyles.Right,
+                Text = "Chiudi",
+                DialogResult = DialogResult.Cancel
+            };
+            Controls.Add(close);
+            CancelButton = close;
+        }
     }
 
     internal static class RenewalProfiles

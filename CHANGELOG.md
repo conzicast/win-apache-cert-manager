@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1
+
+- Aggiunto **Certificati registrati** per consultare i profili di rinnovo salvati nell'XML.
+
 ## 2.1.0 - 2026-12-02
 
 - Porta TCP 80 chiusa normalmente e aperta al servizio Apache solo durante le challenge HTTP-01.
