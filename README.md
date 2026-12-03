@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.3**
+Versione corrente: **2.1.4**
 
 La variante separata per IIS si compila con `iis\build.bat`. Vedere il [manuale IIS](iis/release/LEGGIMI-IIS.txt) per requisiti, configurazione e verifica.
 
@@ -64,7 +64,12 @@ Selezionare un Apache in esecuzione come **servizio Windows**. Per applicare sub
 
 Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo separato tenta la chiusura anche se l'app viene terminata. Se la porta 80 resta occupata da un altro processo, viene segnalato un errore. La gestione riguarda Apache sul server Windows. L'inoltro e le regole di rete devono consentire l'HTTP-01 quando Apache è in ascolto.
 
-**Abilita porta 80** ripristina le direttive `Listen` commentate dall'app. Se non ce ne sono, propone `Listen 80` su tutti gli indirizzi nel file VirtualHost selezionato. Dopo l'anteprima e la conferma, salva un backup, verifica la sintassi e riavvia il servizio. La disattivazione manuale o il prossimo controllo automatico riportano Apache alla modalità solo challenge.
+**Abilita porta 80** ripristina le direttive `Listen` commentate dall'app. Se non ce ne sono, propone `Listen 80` su tutti gli indirizzi nel file VirtualHost selezionato. Dopo l'anteprima e la conferma, salva un backup, verifica la sintassi e riavvia il servizio.
+
+**Modalità porta 80** si salva per il servizio selezionato in `GestioneCertificati.apache.xml`, accanto all'EXE. Il salvataggio non riavvia Apache.
+
+- **Mantieni aperta la porta 80** usa la configurazione HTTP già attiva per emissioni e rinnovi, senza modificare i listener. Per ciascun dominio, l'URL `http://dominio/.well-known/acme-challenge/…` deve servire direttamente il file dalla cartella del sito. La prova usa il DNS visto dal server e rifiuta i redirect. Per un nuovo certificato predisporre prima l'accesso HTTP, anche con un VirtualHost HTTP già esistente.
+- **Solo durante la challenge** ripristina il flusso di apertura temporanea. La modifica si applica al prossimo controllo o alla prossima emissione. Per chiudere subito usare **Disattiva porta 80**.
 
 ## Rinnovo periodico
 
@@ -78,7 +83,7 @@ Tenere nella stessa cartella:
 
 Pianificare `AggiornaCertificati.bat` giornalmente con **Esegui con i privilegi più elevati**. Ogni profilo conserva domini, cartelle, Apache, OpenSSL, le64 e file VirtualHost scelti.
 
-Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro la soglia di 20 giorni. Un controllo anticipato lascia la porta 80 chiusa.
+Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro la soglia di 20 giorni. Anche un controllo anticipato applica la modalità salvata per il servizio.
 
 L'app crea la cartella `logs` accanto all'eseguibile e scrive un file al mese, per esempio `GestioneCertificati-2026-12.log`. Contiene gli esiti della lettura dei certificati, della configurazione e dei rinnovi.
 

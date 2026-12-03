@@ -3,14 +3,60 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Xml.Linq;
 
 namespace CertificatiWeb
 {
+    internal static class ApachePortPolicy
+    {
+        private static readonly string SettingsPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+            "GestioneCertificati.apache.xml");
+
+        public static bool KeepOpen(string service)
+        {
+            XElement setting = FindService(Load(), service);
+            return setting != null && (bool)setting.Attribute("keepPort80Open");
+        }
+
+        public static void Save(string service, bool keepOpen)
+        {
+            XElement settings = Load();
+            XElement previous = FindService(settings, service);
+            if (previous != null) previous.Remove();
+            settings.Add(new XElement("service", new XAttribute("name", service), new XAttribute("keepPort80Open", keepOpen)));
+            string temporary = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                settings.Save(temporary);
+                if (File.Exists(SettingsPath)) File.Replace(temporary, SettingsPath, null);
+                else File.Move(temporary, SettingsPath);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        private static XElement FindService(XElement settings, string service)
+        {
+            return settings.Elements("service").SingleOrDefault(item =>
+                string.Equals((string)item.Attribute("name"), service, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static XElement Load()
+        {
+            // A missing file keeps the previous behavior. An unreadable file blocks the operation.
+            XElement settings;
+            try { settings = XElement.Load(SettingsPath); }
+            catch (FileNotFoundException) { return new XElement("apachePortPolicy"); }
+            if (settings.Name != "apachePortPolicy") throw new InvalidDataException("Formato delle impostazioni Apache non valido.");
+            return settings;
+        }
+    }
+
     // The persistent configuration stays closed. Apache gets the challenge
     // listener through service startup arguments for one service run only.
     internal sealed class ApachePort80
@@ -88,6 +134,67 @@ namespace CertificatiWeb
             if (updated.Count != 0 || IsListening()) RestartService(null);
             if (IsListening())
                 throw new InvalidOperationException("TCP 80 ancora in ascolto. Verificare eventuali altri processi o direttive Apache.");
+        }
+
+        public void CheckNewDomains(bool allowExistingHttp)
+        {
+            List<string> files = IncludedFiles();
+            if (!files.Contains(Path.GetFullPath(request.VirtualHostsFile), StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Il file VirtualHost non è incluso dal servizio Apache selezionato.");
+            foreach (string file in files)
+            {
+                string content = File.ReadAllText(file);
+                foreach (string domain in request.Domains)
+                    if (VirtualHosts.ContainsDomain(content, domain, allowExistingHttp))
+                        throw new InvalidOperationException("Dominio già presente nei VirtualHost: " + domain);
+            }
+        }
+
+        public static void CheckExistingHttp(IEnumerable<string> domains, string challengeFolder)
+        {
+            if (!IsListening())
+                throw new InvalidOperationException("TCP 80 non è in ascolto. Usare Abilita porta 80 prima della challenge.");
+
+            string token = "gc-preflight-" + Guid.NewGuid().ToString("N");
+            string path = Path.Combine(challengeFolder, token);
+            File.WriteAllText(path, token, Encoding.ASCII);
+            try
+            {
+                foreach (string domain in domains)
+                {
+                    if (!ServesProbe(domain, token))
+                        throw new InvalidOperationException("Il sito " + domain + " non serve il file di prova HTTP-01. " +
+                            "Verificare il VirtualHost HTTP, la cartella del sito e le eccezioni ai redirect per /.well-known/acme-challenge/.");
+                }
+            }
+            finally { File.Delete(path); }
+        }
+
+        private static bool ServesProbe(string domain, string token)
+        {
+            HttpWebRequest probe = (HttpWebRequest)WebRequest.Create("http://" + domain + "/.well-known/acme-challenge/" + token);
+            probe.Proxy = null;
+            probe.AllowAutoRedirect = false;
+            probe.Timeout = 5000;
+            probe.ReadWriteTimeout = 5000;
+            try
+            {
+                using (HttpWebResponse response = (HttpWebResponse)probe.GetResponse())
+                using (Stream stream = response.GetResponseStream())
+                {
+                    if (response.StatusCode != HttpStatusCode.OK || stream == null) return false;
+                    byte[] expected = Encoding.ASCII.GetBytes(token);
+                    foreach (byte value in expected)
+                        if (stream.ReadByte() != value) return false;
+                    return stream.ReadByte() == -1;
+                }
+            }
+            catch (WebException exception)
+            {
+                if (exception.Response != null) exception.Response.Close();
+                return false;
+            }
+            catch (IOException) { return false; }
         }
 
         internal sealed class OpenPlan

@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.3
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.4
 ============================================
 
 COMPATIBILITA
@@ -62,8 +62,19 @@ VirtualHost, certificato e chiave precedenti.
 Con "Abilita porta 80" puoi riattivare le direttive Listen 80 commentate
 dall'app. Se mancano, l'anteprima propone Listen 80 su tutti gli indirizzi.
 Dopo conferma, l'app salva un backup, verifica la sintassi e riavvia Apache.
-Usa "Disattiva porta 80" per tornare alla modalita solo challenge. Il prossimo
-controllo automatico riporta comunque Apache a quella modalita.
+Scegli "Mantieni aperta la porta 80" e premi "Salva modalita" per il servizio
+Apache selezionato. Il salvataggio non riavvia Apache. L'EXE e il batch usano
+GestioneCertificati.apache.xml nella stessa cartella.
+
+In questa modalita, prima di emettere o rinnovare il certificato, l'app
+verifica che ogni dominio serva via HTTP il file di prova dalla cartella
+.well-known/acme-challenge del sito. Verificare che il DNS sia raggiungibile
+dal server e che questa cartella sia esclusa da eventuali redirect.
+Per una nuova emissione predisporre prima il percorso HTTP del sito.
+
+Per tornare all'apertura temporanea, salva "Solo durante la challenge".
+La modalita si applica dalla prossima emissione o dal prossimo controllo.
+Per chiudere subito, usa anche "Disattiva porta 80".
 
 RINNOVO PERIODICO
 -----------------
@@ -82,7 +93,7 @@ Serve al batch per ricordare le scelte effettuate per ciascun sito.
 
 AggiornaCertificati.bat richiama GestioneCertificati.exe in modalita rinnovo;
 l'eseguibile usa per ogni profilo il percorso di le64.exe salvato nel file XML.
-La porta resta chiusa durante i controlli anticipati. Il rinnovo viene richiesto
+Il controllo anticipato rispetta la modalita salvata. Il rinnovo viene richiesto
 quando mancano 20 giorni o meno alla scadenza.
 
 La cartella logs viene creata accanto all'eseguibile. Ogni mese ha un file

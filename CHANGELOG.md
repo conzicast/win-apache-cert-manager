@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.4
+
+- Aggiunta la modalità persistente **Mantieni aperta la porta 80** per servizio Apache, con verifica HTTP-01 per emissioni e rinnovi.
+
 ## 2.1.3
 
 - Aggiunto **Abilita porta 80** per Apache, con anteprima, backup e ripristino della configurazione in caso di errore.

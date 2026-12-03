@@ -6,6 +6,7 @@ obj/
 
 # Runtime state and logs
 GestioneCertificati.profiles.xml
+GestioneCertificati.apache.xml
 GestioneCertificatiIIS.profiles.xml
 acme-iis/
 backups/IIS-http80-*.xml

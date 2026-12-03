@@ -20,16 +20,16 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.3.0")]
-[assembly: AssemblyFileVersion("2.1.3.0")]
-[assembly: AssemblyInformationalVersion("2.1.3")]
+[assembly: AssemblyVersion("2.1.4.0")]
+[assembly: AssemblyFileVersion("2.1.4.0")]
+[assembly: AssemblyInformationalVersion("2.1.4")]
 #endif
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.3";
+        public const string Version = "2.1.4";
     }
 
     internal static class Program
@@ -71,6 +71,8 @@ namespace CertificatiWeb
         private readonly Button openPortButton;
         private readonly Button registeredCertificatesButton;
         private readonly Button refreshButton;
+        private readonly ComboBox portPolicyBox;
+        private readonly Button savePortPolicyButton;
         private bool running;
 
         public MainForm()
@@ -138,6 +140,16 @@ namespace CertificatiWeb
 
             AddLabel("File httpd-vhosts.conf", 456);
             vhostsBox = AddPathField(476, @"C:\server\xampp\apache\conf\extra\httpd-vhosts.conf", false);
+
+            AddLabel("Modalità porta 80", 505);
+            portPolicyBox = new ComboBox { Location = new Point(175, 503), Size = new Size(245, 25),
+                DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false, AccessibleName = "Modalità porta 80" };
+            portPolicyBox.Items.AddRange(new object[] { "Solo durante la challenge", "Mantieni aperta la porta 80" });
+            Controls.Add(portPolicyBox);
+            savePortPolicyButton = new Button { Location = new Point(430, 501), Size = new Size(145, 27),
+                Text = "Salva modalità", Enabled = false };
+            savePortPolicyButton.Click += SavePortPolicy;
+            Controls.Add(savePortPolicyButton);
 
             configureButton = new Button
             {
@@ -270,10 +282,39 @@ namespace CertificatiWeb
         private void ApacheSelectionChanged(object sender, EventArgs e)
         {
             ApacheInstance instance = apacheBox.SelectedItem as ApacheInstance;
+            LoadPortPolicy(instance);
             if (instance == null) return;
             string apacheRoot = Path.GetDirectoryName(Path.GetDirectoryName(instance.ExecutablePath));
             string suggested = Path.Combine(apacheRoot, @"bin\openssl.exe");
             if (File.Exists(suggested)) openSslBox.Text = suggested;
+        }
+
+        private void LoadPortPolicy(ApacheInstance instance)
+        {
+            portPolicyBox.SelectedIndex = -1;
+            portPolicyBox.Enabled = savePortPolicyButton.Enabled = instance != null;
+            if (instance == null) return;
+            try { portPolicyBox.SelectedIndex = ApachePortPolicy.KeepOpen(instance.ServiceName) ? 1 : 0; }
+            catch (Exception exception) { Report("ERRORE impostazioni porta 80: " + exception.Message); }
+        }
+
+        private void SavePortPolicy(object sender, EventArgs e)
+        {
+            ApacheInstance instance = apacheBox.SelectedItem as ApacheInstance;
+            if (running || instance == null || portPolicyBox.SelectedIndex < 0) return;
+            bool keepOpen = portPolicyBox.SelectedIndex == 1;
+            try
+            {
+                ApachePort80.Exclusive(() =>
+                {
+                    ApachePortPolicy.Save(instance.ServiceName, keepOpen);
+                    return true;
+                });
+                string message = instance.ServiceName + " — modalità salvata: " + portPolicyBox.SelectedItem + ".";
+                Report(message);
+                ApplicationLog.Write("Porta 80", message);
+            }
+            catch (Exception exception) { Report("ERRORE: " + exception.Message); }
         }
 
         private async void ConfigureClick(object sender, EventArgs e)
@@ -316,6 +357,8 @@ namespace CertificatiWeb
             openPortButton.Enabled = !value;
             registeredCertificatesButton.Enabled = !value;
             refreshButton.Enabled = !value;
+            apacheBox.Enabled = !value;
+            portPolicyBox.Enabled = savePortPolicyButton.Enabled = !value && apacheBox.SelectedItem != null;
         }
 
         private void ShowRegisteredCertificates(object sender, EventArgs e)
@@ -420,7 +463,7 @@ namespace CertificatiWeb
             {
                 dialog.Controls.Add(new Label { Location = new Point(14, 14), Size = new Size(662, 63),
                     Text = "Il servizio " + service + " verrà riavviato. HTTP sarà attivo sui siti associati alle direttive qui sotto. " +
-                        "Disattiva porta 80 o il prossimo controllo automatico ripristineranno la modalità solo challenge." });
+                        "Per lasciarla aperta anche durante i rinnovi, salva la modalità Mantieni aperta la porta 80." });
                 dialog.Controls.Add(new TextBox { Location = new Point(14, 80), Size = new Size(662, 190),
                     ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false,
                     Text = string.Join(Environment.NewLine, changes.ToArray()) });
@@ -551,16 +594,15 @@ namespace CertificatiWeb
             bool keyExisted = File.Exists(keyPath);
             bool configChanged = false;
 
-            string configuration = File.ReadAllText(request.VirtualHostsFile);
-            foreach (string domain in request.Domains)
-            {
-                if (VirtualHosts.ContainsDomain(configuration, domain))
-                    throw new InvalidOperationException("Dominio già presente nei VirtualHost: " + domain);
-            }
-
+            bool keepOpen = ApachePortPolicy.KeepOpen(request.Apache.ServiceName);
             ApachePort80 port = new ApachePort80(request, Run);
-            Report("Verifica e disattivazione della porta TCP 80...");
-            port.EnsureClosed();
+            port.CheckNewDomains(keepOpen);
+
+            if (!keepOpen)
+            {
+                Report("Verifica e disattivazione della porta TCP 80...");
+                port.EnsureClosed();
+            }
             Directory.CreateDirectory(request.CertificateFolder);
             Directory.CreateDirectory(backup);
             Directory.CreateDirectory(challenge);
@@ -572,13 +614,22 @@ namespace CertificatiWeb
             {
                 Report("Controllo configurazione Apache corrente...");
                 ApacheCommands.Test(request, Run);
-                Report("Apertura temporanea della porta 80 per la challenge HTTP-01...");
-                port.DuringChallenge(VirtualHosts.BuildHttp(request.Domains, request.SiteFolder, identifier), () =>
+                if (keepOpen)
                 {
+                    Report("Verifica HTTP-01 sul sito già attivo, con porta 80 aperta.");
+                    ApachePort80.CheckExistingHttp(request.Domains, challenge);
                     Issue(request, accountKey, csr, workKey, workCert, challenge);
-                    return true;
-                });
-                Report("Challenge terminata. Porta TCP 80 chiusa.");
+                }
+                else
+                {
+                    Report("Apertura temporanea della porta 80 per la challenge HTTP-01...");
+                    port.DuringChallenge(VirtualHosts.BuildHttp(request.Domains, request.SiteFolder, identifier), () =>
+                    {
+                        Issue(request, accountKey, csr, workKey, workCert, challenge);
+                        return true;
+                    });
+                    Report("Challenge terminata. Porta TCP 80 chiusa.");
+                }
                 ValidateCertificate(request, workCert, workKey);
                 File.Copy(workCert, certPath, true);
                 File.Copy(workKey, keyPath, true);
@@ -593,7 +644,8 @@ namespace CertificatiWeb
                 ApacheCommands.Restart(request, Run);
                 RenewalProfiles.Upsert(RenewalProfile.FromRequest(request, certPath, keyPath));
                 Report("Configurazione completata; profilo di rinnovo salvato.");
-                return OperationResult.Ok("HTTPS configurato e porta 80 chiusa per: " + string.Join(", ", request.Domains.ToArray()));
+                return OperationResult.Ok("HTTPS configurato per " + string.Join(", ", request.Domains.ToArray()) +
+                    (keepOpen ? ". Porta 80 mantenuta aperta." : ". Porta 80 chiusa."));
             }
             catch (Exception exception)
             {
@@ -695,14 +747,25 @@ namespace CertificatiWeb
 
     internal static class VirtualHosts
     {
-        public static bool ContainsDomain(string configuration, string domain)
+        public static bool ContainsDomain(string configuration, string domain, bool allowExistingHttp = false)
         {
+            if (allowExistingHttp)
+                configuration = Regex.Replace(configuration,
+                    @"(?ims)^[ \t]*<VirtualHost[ \t]+(?<addresses>[^>\r\n]+)>.*?^[ \t]*</VirtualHost[ \t]*>",
+                    match => IsHttpOnly(match.Groups["addresses"].Value, match.Value) ? string.Empty : match.Value);
             foreach (Match line in Regex.Matches(configuration, @"(?im)^\s*(?:ServerName|ServerAlias)\s+([^#\r\n]+)"))
             {
                 string[] names = line.Groups[1].Value.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
                 if (names.Any(name => name.Equals(domain, StringComparison.OrdinalIgnoreCase))) return true;
             }
             return false;
+        }
+
+        private static bool IsHttpOnly(string addresses, string block)
+        {
+            string[] endpoints = addresses.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+            return endpoints.Length > 0 && endpoints.All(endpoint => endpoint.EndsWith(":80", StringComparison.Ordinal)) &&
+                !Regex.IsMatch(block, @"(?im)^[ \t]*SSLEngine[ \t]+on\b");
         }
 
         public static string BuildHttp(List<string> domains, string folder, string logName)
@@ -987,7 +1050,8 @@ namespace CertificatiWeb
             ProvisioningRequest request = profile.Request();
             RequestValidator.Validate(request);
             ApachePort80 port = new ApachePort80(request, ProcessRunner.RunDefault);
-            port.EnsureClosed();
+            bool keepOpen = ApachePortPolicy.KeepOpen(request.Apache.ServiceName);
+            if (!keepOpen) port.EnsureClosed();
             RequestValidator.FileExists(profile.CertificatePath, "Certificato installato");
             if (!RenewalDue(profile.CertificatePath)) return false;
             string id = InputParser.Identifier(profile.PrimaryDomain);
@@ -1007,14 +1071,24 @@ namespace CertificatiWeb
             // A previous attempt can have issued the certificate before installation failed.
             if (!File.Exists(workCert) || RenewalDue(workCert))
             {
-                string existing = File.ReadAllText(request.VirtualHostsFile);
-                string marker = "# BEGIN GESTIONE-CERTIFICATI HTTP " + profile.PrimaryDomain;
-                string temporaryVhost = existing.Contains(marker + "\r\n") || existing.Contains(marker + "\n")
-                    ? null : VirtualHosts.BuildHttp(request.Domains, request.SiteFolder, id);
-                ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": apertura temporanea della porta 80 per la challenge.");
-                CommandResult result = port.DuringChallenge(temporaryVhost,
-                    () => ProcessRunner.Run(request.Le64Executable, args, 900000));
-                ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": challenge conclusa e porta 80 chiusa. Codice le64: " + result.ExitCode);
+                Func<CommandResult> issue = () => ProcessRunner.Run(request.Le64Executable, args, 900000);
+                CommandResult result;
+                if (keepOpen)
+                {
+                    ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": verifica HTTP-01 senza cambiare la porta 80.");
+                    ApachePort80.CheckExistingHttp(request.Domains, challenge);
+                    result = issue();
+                }
+                else
+                {
+                    string existing = File.ReadAllText(request.VirtualHostsFile);
+                    string marker = "# BEGIN GESTIONE-CERTIFICATI HTTP " + profile.PrimaryDomain;
+                    string temporaryVhost = existing.Contains(marker + "\r\n") || existing.Contains(marker + "\n")
+                        ? null : VirtualHosts.BuildHttp(request.Domains, request.SiteFolder, id);
+                    ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": apertura temporanea della porta 80 per la challenge.");
+                    result = port.DuringChallenge(temporaryVhost, issue);
+                    ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": porta 80 chiusa dopo la challenge.");
+                }
                 if (result.ExitCode != 100 &&
                     (result.Combined.IndexOf("Too early for renewal", StringComparison.OrdinalIgnoreCase) < 0
                         || !File.Exists(workCert) || RenewalDue(workCert)))
@@ -1236,6 +1310,9 @@ namespace CertificatiWeb
                 if (ApachePort80.RestoreListeners(closed, restored.Add) != listeners || restored.Count != 2) return 18;
                 string untouched = "# Listen 80\r\n# GestioneCertificati: Listen 443\r\n";
                 if (ApachePort80.RestoreListeners(untouched, restored.Add) != untouched || restored.Count != 2) return 19;
+                if (VirtualHosts.ContainsDomain(http, "example.it", true) ||
+                    !VirtualHosts.ContainsDomain(http + Environment.NewLine + https, "example.it", true) ||
+                    !VirtualHosts.ContainsDomain(http.Replace("*:80", "*:80 *:443"), "example.it", true)) return 20;
                 return 0;
             }
             catch { return 99; }
