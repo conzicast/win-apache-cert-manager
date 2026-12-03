@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.3
+
+- Aggiunto **Abilita porta 80** per Apache, con anteprima, backup e ripristino della configurazione in caso di errore.
+
 ## 2.1.2
 
 - Mostrate data di scadenza e giorni residui dei certificati registrati.

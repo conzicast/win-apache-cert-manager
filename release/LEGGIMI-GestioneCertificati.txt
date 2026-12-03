@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.2
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.3
 ============================================
 
 COMPATIBILITA
@@ -58,6 +58,12 @@ durante la challenge.
 
 Prima di modificare i file crea un backup. In caso di errore ripristina
 VirtualHost, certificato e chiave precedenti.
+
+Con "Abilita porta 80" puoi riattivare le direttive Listen 80 commentate
+dall'app. Se mancano, l'anteprima propone Listen 80 su tutti gli indirizzi.
+Dopo conferma, l'app salva un backup, verifica la sintassi e riavvia Apache.
+Usa "Disattiva porta 80" per tornare alla modalita solo challenge. Il prossimo
+controllo automatico riporta comunque Apache a quella modalita.
 
 RINNOVO PERIODICO
 -----------------

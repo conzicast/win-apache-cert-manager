@@ -17,6 +17,7 @@ namespace CertificatiWeb
     {
         private const string LockName = @"Global\2LAB.GestioneCertificati.Port80";
         private const string Listener = "Listen 80";
+        private const string DisabledPrefix = "# GestioneCertificati: ";
         private static readonly TimeSpan ServiceTimeout = TimeSpan.FromSeconds(45);
         private static readonly Encoding ByteEncoding = Encoding.GetEncoding(28591);
         private readonly ProvisioningRequest request;
@@ -87,6 +88,86 @@ namespace CertificatiWeb
             if (updated.Count != 0 || IsListening()) RestartService(null);
             if (IsListening())
                 throw new InvalidOperationException("TCP 80 ancora in ascolto. Verificare eventuali altri processi o direttive Apache.");
+        }
+
+        internal sealed class OpenPlan
+        {
+            public readonly Dictionary<string, string> Originals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public readonly Dictionary<string, string> Changes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            public readonly List<string> Preview = new List<string>();
+        }
+
+        public OpenPlan PlanOpen()
+        {
+            string vhosts = Path.GetFullPath(request.VirtualHostsFile);
+            List<string> files = IncludedFiles();
+            if (!files.Contains(vhosts, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Il file VirtualHost non è incluso dal servizio Apache selezionato.");
+            OpenPlan plan = new OpenPlan();
+            bool alreadyConfigured = false;
+            foreach (string file in files)
+            {
+                string original = ByteEncoding.GetString(File.ReadAllBytes(file));
+                plan.Originals.Add(file, original);
+                bool hasHttps = false;
+                alreadyConfigured |= DisableListeners(original, ref hasHttps) != original;
+                string opened = RestoreListeners(original, line => plan.Preview.Add(file + "  →  " + line.Trim()));
+                if (opened != original) plan.Changes.Add(file, opened);
+            }
+            if (alreadyConfigured || IsListening())
+                throw new InvalidOperationException("Una direttiva Listen 80 è già presente o la porta TCP 80 è occupata. Controllare il servizio selezionato.");
+            if (plan.Changes.Count == 0)
+            {
+                plan.Changes.Add(vhosts, plan.Originals[vhosts] + Environment.NewLine + Listener + Environment.NewLine);
+                plan.Preview.Add(vhosts + "  →  " + Listener + " (tutti gli indirizzi)");
+            }
+            return plan;
+        }
+
+        public void Enable(OpenPlan confirmed)
+        {
+            OpenPlan current = PlanOpen();
+            if (current.Originals.Count != confirmed.Originals.Count || current.Originals.Any(item =>
+            {
+                string original;
+                return !confirmed.Originals.TryGetValue(item.Key, out original) || item.Value != original;
+            }))
+                throw new InvalidOperationException("La configurazione è cambiata. Riaprire l'anteprima.");
+
+            List<string> changed = new List<string>();
+            bool restartAttempted = false;
+            try
+            {
+                foreach (KeyValuePair<string, string> item in current.Changes)
+                {
+                    string backup = item.Key + ".gc-port80-" + Guid.NewGuid().ToString("N") + ".bak";
+                    Replace(item.Key, item.Value, backup);
+                    changed.Add(item.Key);
+                    ApplicationLog.Write("Porta 80", "Backup: " + backup);
+                }
+                ApacheCommands.Test(request, run);
+                restartAttempted = true;
+                RestartService(null);
+                for (int attempt = 0; attempt < 20 && !IsListening(); attempt++) Thread.Sleep(100);
+                if (!IsListening()) throw new InvalidOperationException("Apache non risulta in ascolto su TCP 80.");
+            }
+            catch (Exception failure)
+            {
+                try
+                {
+                    foreach (string file in changed) Replace(file, current.Originals[file], null);
+                    if (restartAttempted)
+                    {
+                        ApacheCommands.Test(request, run);
+                        RestartService(null);
+                    }
+                }
+                catch (Exception rollback)
+                {
+                    throw new InvalidOperationException(failure.Message + " Ripristino incompleto: " + rollback.Message, failure);
+                }
+                throw;
+            }
         }
 
         public T DuringChallenge<T>(string temporaryVhost, Func<T> challenge)
@@ -183,16 +264,34 @@ namespace CertificatiWeb
             string result = Regex.Replace(content, @"(?im)^(?<bom>\xEF\xBB\xBF)?(?<line>[ \t]*Listen[ \t]+[^\r\n]*)", match =>
             {
                 string line = match.Groups["line"].Value;
-                Match endpoint = Regex.Match(line, @"(?i)^\s*Listen\s+""?(?:[^\s""]+:)?(?<port>[0-9]+)""?(?=\s|$)");
-                int port;
-                if (line.TrimEnd().EndsWith("\\", StringComparison.Ordinal) || !endpoint.Success ||
-                    !int.TryParse(endpoint.Groups["port"].Value, out port))
-                    throw new InvalidOperationException("Direttiva Listen non riconosciuta: " + line.Trim());
+                int port = ReadListenPort(line);
                 if (port == 443) foundHttps = true;
-                return port == 80 ? match.Groups["bom"].Value + "# GestioneCertificati: " + line : match.Value;
+                return port == 80 ? match.Groups["bom"].Value + DisabledPrefix + line : match.Value;
             });
             hasHttps = foundHttps;
             return result;
+        }
+
+        internal static string RestoreListeners(string content, Action<string> restored)
+        {
+            return Regex.Replace(content, @"(?im)^(?<bom>\xEF\xBB\xBF)?" + Regex.Escape(DisabledPrefix) +
+                @"(?<line>[ \t]*Listen[ \t]+[^\r\n]*)", match =>
+            {
+                string line = match.Groups["line"].Value;
+                if (ReadListenPort(line) != 80) return match.Value;
+                restored(line);
+                return match.Groups["bom"].Value + line;
+            });
+        }
+
+        private static int ReadListenPort(string line)
+        {
+            Match endpoint = Regex.Match(line, @"(?i)^\s*Listen\s+""?(?:[^\s""]+:)?(?<port>[0-9]+)""?(?=\s|$)");
+            int port;
+            if (line.TrimEnd().EndsWith("\\", StringComparison.Ordinal) || !endpoint.Success ||
+                !int.TryParse(endpoint.Groups["port"].Value, out port))
+                throw new InvalidOperationException("Direttiva Listen non riconosciuta: " + line.Trim());
+            return port;
         }
 
         private static void Replace(string file, string contents, string backup)

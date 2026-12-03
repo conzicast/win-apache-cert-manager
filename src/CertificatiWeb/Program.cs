@@ -20,16 +20,16 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.2.0")]
-[assembly: AssemblyFileVersion("2.1.2.0")]
-[assembly: AssemblyInformationalVersion("2.1.2")]
+[assembly: AssemblyVersion("2.1.3.0")]
+[assembly: AssemblyFileVersion("2.1.3.0")]
+[assembly: AssemblyInformationalVersion("2.1.3")]
 #endif
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.2";
+        public const string Version = "2.1.3";
     }
 
     internal static class Program
@@ -68,6 +68,7 @@ namespace CertificatiWeb
         private readonly TextBox statusBox;
         private readonly Button configureButton;
         private readonly Button closePortButton;
+        private readonly Button openPortButton;
         private readonly Button registeredCertificatesButton;
         private readonly Button refreshButton;
         private bool running;
@@ -141,24 +142,33 @@ namespace CertificatiWeb
             configureButton = new Button
             {
                 Location = new Point(30, 532),
-                Size = new Size(255, 40),
+                Size = new Size(180, 40),
                 Text = "Configura sito HTTPS"
             };
             configureButton.Click += ConfigureClick;
             Controls.Add(configureButton);
             closePortButton = new Button
             {
-                Location = new Point(305, 532),
-                Size = new Size(255, 40),
+                Location = new Point(225, 532),
+                Size = new Size(180, 40),
                 Text = "Disattiva porta 80"
             };
             closePortButton.Click += ClosePortClick;
             Controls.Add(closePortButton);
 
+            openPortButton = new Button
+            {
+                Location = new Point(420, 532),
+                Size = new Size(180, 40),
+                Text = "Abilita porta 80"
+            };
+            openPortButton.Click += OpenPortClick;
+            Controls.Add(openPortButton);
+
             registeredCertificatesButton = new Button
             {
-                Location = new Point(580, 532),
-                Size = new Size(255, 40),
+                Location = new Point(615, 532),
+                Size = new Size(180, 40),
                 Text = "Certificati registrati"
             };
             registeredCertificatesButton.Click += ShowRegisteredCertificates;
@@ -303,6 +313,7 @@ namespace CertificatiWeb
             running = value;
             configureButton.Enabled = !value;
             closePortButton.Enabled = !value;
+            openPortButton.Enabled = !value;
             registeredCertificatesButton.Enabled = !value;
             refreshButton.Enabled = !value;
         }
@@ -365,6 +376,64 @@ namespace CertificatiWeb
                 Report("ERRORE: " + exception.Message);
             }
             finally { SetRunning(false); }
+        }
+
+        private async void OpenPortClick(object sender, EventArgs e)
+        {
+            if (running) return;
+            ApacheInstance apache = apacheBox.SelectedItem as ApacheInstance;
+            if (apache == null)
+            {
+                Report("Selezionare il servizio Apache.");
+                return;
+            }
+
+            ProvisioningRequest request = new ProvisioningRequest { Apache = apache, VirtualHostsFile = vhostsBox.Text.Trim() };
+            SetRunning(true);
+            try
+            {
+                ApachePort80 port = new ApachePort80(request, ProcessRunner.RunDefault);
+                ApachePort80.OpenPlan plan = await Task.Factory.StartNew(() => ApachePort80.Exclusive(port.PlanOpen));
+                if (!ConfirmOpenPort(apache.ServiceName, plan.Preview)) return;
+                await Task.Factory.StartNew(() => ApachePort80.Exclusive(() =>
+                {
+                    port.Enable(plan);
+                    return true;
+                }));
+                string message = "Porta TCP 80 in ascolto per " + apache.ServiceName + ".";
+                Report(message);
+                ApplicationLog.Write("Porta 80", message);
+            }
+            catch (Exception exception)
+            {
+                Report("ERRORE: " + exception.Message);
+                ApplicationLog.Write("Porta 80", exception.Message);
+            }
+            finally { SetRunning(false); }
+        }
+
+        private bool ConfirmOpenPort(string service, List<string> changes)
+        {
+            using (Form dialog = new Form { Text = "Abilita porta 80", ClientSize = new Size(690, 325),
+                StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog,
+                MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false })
+            {
+                dialog.Controls.Add(new Label { Location = new Point(14, 14), Size = new Size(662, 63),
+                    Text = "Il servizio " + service + " verrà riavviato. HTTP sarà attivo sui siti associati alle direttive qui sotto. " +
+                        "Disattiva porta 80 o il prossimo controllo automatico ripristineranno la modalità solo challenge." });
+                dialog.Controls.Add(new TextBox { Location = new Point(14, 80), Size = new Size(662, 190),
+                    ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+                    Text = string.Join(Environment.NewLine, changes.ToArray()) });
+                Button proceed = new Button { Location = new Point(402, 280), Size = new Size(150, 32),
+                    Text = "Abilita porta 80", DialogResult = DialogResult.OK };
+                Button cancel = new Button { Location = new Point(562, 280), Size = new Size(114, 32),
+                    Text = "Annulla", DialogResult = DialogResult.Cancel };
+                dialog.Controls.Add(proceed);
+                dialog.Controls.Add(cancel);
+                dialog.AcceptButton = cancel;
+                dialog.CancelButton = cancel;
+                return dialog.ShowDialog(this) == DialogResult.OK;
+            }
         }
 
         private void Report(string message)
@@ -1163,6 +1232,10 @@ namespace CertificatiWeb
                 if (!hasHttps || closed != "# GestioneCertificati: Listen 80\r\n# GestioneCertificati: \tListen [::]:80 http\nListen 8080\r\nListen 443\n# Listen 80")
                     return 16;
                 if (ApachePort80.DisableListeners(closed, ref hasHttps) != closed) return 17;
+                List<string> restored = new List<string>();
+                if (ApachePort80.RestoreListeners(closed, restored.Add) != listeners || restored.Count != 2) return 18;
+                string untouched = "# Listen 80\r\n# GestioneCertificati: Listen 443\r\n";
+                if (ApachePort80.RestoreListeners(untouched, restored.Add) != untouched || restored.Count != 2) return 19;
                 return 0;
             }
             catch { return 99; }

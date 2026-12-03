@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.2**
+Versione corrente: **2.1.3**
 
 La variante separata per IIS si compila con `iis\build.bat`. Vedere il [manuale IIS](iis/release/LEGGIMI-IIS.txt) per requisiti, configurazione e verifica.
 
@@ -63,6 +63,8 @@ Se l'installazione HTTPS fallisce, ripristina il VirtualHost e i certificati pre
 Selezionare un Apache in esecuzione come **servizio Windows**. Per applicare subito la regola a un'installazione esistente, selezionare il servizio e il file VirtualHost e premere **Disattiva porta 80**. La modifica vale per tutti i siti su quell'istanza. L'app verifica la configurazione e usa arresto e avvio del servizio quando cambia il listener. Durante il cambio anche HTTPS subisce una breve interruzione. Se manca un listener 443, l'app aggiunge `Listen 443 https` al file VirtualHost scelto.
 
 Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo separato tenta la chiusura anche se l'app viene terminata. Se la porta 80 resta occupata da un altro processo, viene segnalato un errore. La gestione riguarda Apache sul server Windows. L'inoltro e le regole di rete devono consentire l'HTTP-01 quando Apache è in ascolto.
+
+**Abilita porta 80** ripristina le direttive `Listen` commentate dall'app. Se non ce ne sono, propone `Listen 80` su tutti gli indirizzi nel file VirtualHost selezionato. Dopo l'anteprima e la conferma, salva un backup, verifica la sintassi e riavvia il servizio. La disattivazione manuale o il prossimo controllo automatico riportano Apache alla modalità solo challenge.
 
 ## Rinnovo periodico
 
