@@ -61,6 +61,11 @@ namespace IisCertificati
     // Load the server's own IIS administration assembly. The executable can be built without IIS.
     internal static class IisBindings
     {
+        internal static string Http80BackupFolder
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backups"); }
+        }
+
         private static IDisposable OpenManager()
         {
             string path = Path.Combine(Environment.SystemDirectory, @"inetsrv\Microsoft.Web.Administration.dll");
@@ -138,7 +143,7 @@ namespace IisCertificati
                     throw new InvalidOperationException("I binding HTTP sono cambiati. Riaprire il riepilogo.");
                 if (current.Count == 0) return null;
 
-                string folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "backups");
+                string folder = Http80BackupFolder;
                 Directory.CreateDirectory(folder);
                 string path = Path.Combine(folder, "IIS-http80-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".xml");
                 new XDocument(new XElement("iisHttpBindings", current.Select(item => new XElement("binding",
@@ -158,6 +163,74 @@ namespace IisCertificati
                     throw new InvalidOperationException("IIS non ha confermato la rimozione. Backup: " + path);
                 return path;
             }
+        }
+
+        internal static List<IisBinding> ReadHttp80Backup(string path)
+        {
+            XElement root = XDocument.Load(path).Root;
+            if (root == null || root.Name != "iisHttpBindings")
+                throw new InvalidDataException("Il file selezionato non è un backup dei binding HTTP IIS.");
+
+            List<IisBinding> bindings = new List<IisBinding>();
+            foreach (XElement element in root.Elements("binding"))
+            {
+                long id;
+                string name = (string)element.Attribute("site");
+                string information = (string)element.Attribute("information");
+                if (!long.TryParse((string)element.Attribute("siteId"), out id) || id <= 0 ||
+                    string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(information) ||
+                    information.Any(char.IsWhiteSpace) || !IsHttp80((string)element.Attribute("protocol"), information))
+                    throw new InvalidDataException("Il backup contiene un binding HTTP non valido.");
+                bindings.Add(new IisBinding { SiteId = id, SiteName = name, Information = information });
+            }
+            if (bindings.Count == 0 || bindings.Select(item => item.Information).Distinct(StringComparer.OrdinalIgnoreCase).Count() != bindings.Count)
+                throw new InvalidDataException("Il backup è vuoto o contiene binding duplicati.");
+            return bindings;
+        }
+
+        internal static int RestoreHttp80(List<IisBinding> requested)
+        {
+            using (IDisposable manager = OpenManager())
+            {
+                List<IisBinding> current = Http80(manager);
+                var additions = new List<IisBinding>();
+                foreach (IisBinding entry in requested)
+                {
+                    if (current.Any(item => SameHttpBinding(item, entry))) continue;
+                    if (current.Any(item => string.Equals(item.Information, entry.Information, StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException("Binding già assegnato a un altro sito: " + entry.Information);
+                    additions.Add(entry);
+                }
+
+                if (additions.Count == 0) return 0;
+                // Stage all changes in one ServerManager before saving the IIS configuration.
+                foreach (IisBinding entry in additions)
+                {
+                    bool found = false;
+                    foreach (dynamic site in ((dynamic)manager).Sites)
+                    {
+                        if ((long)site.Id != entry.SiteId ||
+                            !string.Equals((string)site.Name, entry.SiteName, StringComparison.OrdinalIgnoreCase)) continue;
+                        site.Bindings.Add(entry.Information, "http");
+                        found = true;
+                        break;
+                    }
+                    if (!found) throw new InvalidOperationException("Sito originale assente o rinominato: " + entry.SiteName);
+                }
+
+                ((dynamic)manager).CommitChanges();
+                List<IisBinding> restored = Http80();
+                if (requested.Any(entry => !restored.Any(item => SameHttpBinding(item, entry))))
+                    throw new InvalidOperationException("IIS non ha confermato tutti i binding. Controllare la configurazione in Gestione IIS.");
+                return additions.Count;
+            }
+        }
+
+        private static bool SameHttpBinding(IisBinding first, IisBinding second)
+        {
+            return first.SiteId == second.SiteId &&
+                string.Equals(first.SiteName, second.SiteName, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(first.Information, second.Information, StringComparison.OrdinalIgnoreCase);
         }
 
         public static IisBinding ValidateNewHttps(IisSite site, string host)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -10,7 +11,7 @@ namespace IisCertificati
 {
     internal static class Program
     {
-        internal const string Version = "1.1.0";
+        internal const string Version = "1.1.1";
 
         [STAThread]
         private static int Main(string[] args)
@@ -39,7 +40,7 @@ namespace IisCertificati
             Text = "Gestione Certificati IIS — " + Program.Version;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(950, 515);
-            MinimumSize = new Size(720, 440);
+            MinimumSize = new Size(890, 440);
 
             le64 = AddPath("Client ACME le64.exe", 14);
             openssl = AddPath("Eseguibile OpenSSL", 50);
@@ -64,6 +65,11 @@ namespace IisCertificati
                 Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Text = "Disattiva porta 80" };
             closePort.Click += delegate { DisablePort80(); };
             Controls.Add(closePort);
+
+            Button openPort = new Button { Location = new Point(699, 444), Size = new Size(165, 34),
+                Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Text = "Abilita porta 80" };
+            openPort.Click += delegate { EnablePort80(); };
+            Controls.Add(openPort);
 
             status = new Label { Location = new Point(14, 483), Size = new Size(922, 26),
                 Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom, AutoEllipsis = true };
@@ -160,6 +166,55 @@ namespace IisCertificati
                     "Porta 80", MessageBoxButtons.OK, free ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
             catch (Exception exception) { ShowError("Porta 80", exception); }
+        }
+
+        private void EnablePort80()
+        {
+            try
+            {
+                string folder = IisBindings.Http80BackupFolder;
+                string latest = Directory.Exists(folder) ? Directory.GetFiles(folder, "IIS-http80-*.xml")
+                    .OrderByDescending(Path.GetFileName, StringComparer.OrdinalIgnoreCase).FirstOrDefault() : null;
+                string path;
+                using (OpenFileDialog picker = new OpenFileDialog
+                {
+                    Title = "Scegli il backup dei binding HTTP",
+                    InitialDirectory = Directory.Exists(folder) ? folder : AppDomain.CurrentDomain.BaseDirectory,
+                    FileName = latest ?? string.Empty,
+                    Filter = "Backup binding IIS (IIS-http80-*.xml)|IIS-http80-*.xml",
+                    CheckFileExists = true
+                })
+                {
+                    if (latest == null)
+                        MessageBox.Show(this, "Nessun backup trovato accanto all'app. Se lo hai salvato altrove, selezionalo nella prossima finestra.",
+                            "Abilita porta 80", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    if (picker.ShowDialog(this) != DialogResult.OK) return;
+                    path = picker.FileName;
+                }
+
+                List<IisBinding> bindings = IisBindings.ReadHttp80Backup(path);
+                using (Form dialog = new Form { Text = "Ripristina binding HTTP sulla porta 80",
+                    ClientSize = new Size(665, 370), StartPosition = FormStartPosition.CenterParent,
+                    FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false })
+                {
+                    dialog.Controls.Add(new Label { Location = new Point(14, 14), Size = new Size(635, 50),
+                        Text = "La porta 80 resterà abilitata per questi binding. Per tornare alla modalità solo challenge, premi Disattiva porta 80." });
+                    dialog.Controls.Add(new TextBox { Location = new Point(14, 68), Size = new Size(635, 245),
+                        ReadOnly = true, Multiline = true, ScrollBars = ScrollBars.Both, Text = Path.GetFileName(path) +
+                            Environment.NewLine + Environment.NewLine +
+                            string.Join(Environment.NewLine, bindings.Select(item => item.SiteName + "   " + item.Information)) });
+                    AddDialogButtons(dialog, "Abilita porta 80");
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                }
+
+                int restored = IisRenewal.Exclusive(() => IisBindings.RestoreHttp80(bindings));
+                LoadProfiles();
+                status.Text = restored == 0 ? "I binding del backup sono già presenti in IIS."
+                    : "Binding HTTP ripristinati sulla porta 80: " + restored;
+                ApplicationLog.Write("IIS porta 80", status.Text + " Backup: " + path);
+                MessageBox.Show(this, status.Text, "Abilita porta 80", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception exception) { ShowError("Abilita porta 80", exception); }
         }
 
         private async Task CreateCertificate()

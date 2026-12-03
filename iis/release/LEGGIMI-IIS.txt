@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI IIS 1.1.0
+GESTIONE CERTIFICATI IIS 1.1.1
 ==============================
 
 REQUISITI
@@ -30,8 +30,11 @@ CONFIGURAZIONE
    elenca tutti i binding HTTP IIS su TCP 80 e li rimuove dopo conferma.
    Gli URL HTTP e gli eventuali redirect su quella porta cessano di funzionare.
    Prima della modifica viene creato backups\IIS-http80-*.xml accanto all'EXE:
-   per ripristinare, ricreare in Gestione IIS i binding elencati nel backup
-   con sito, indirizzo IP, porta e nome host originali. Se un altro servizio
+   il pulsante "Abilita porta 80" propone il backup piu recente, permette
+   di sceglierne un altro e mostra i binding prima di ripristinarli.
+   I binding ripristinati restano attivi fino alla successiva disattivazione.
+   Prima di una challenge usare di nuovo "Disattiva porta 80".
+   Se un altro servizio
    occupa la porta, l'app lo segnala e lascia inalterato quel servizio.
 6. Pianificare AggiornaCertificatiIIS.bat ogni giorno tramite Utilita di
    pianificazione, con privilegi piu elevati, anche senza accesso interattivo.
