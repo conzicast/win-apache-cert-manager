@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.6
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.7
 ============================================
 
 COMPATIBILITA
@@ -89,6 +89,11 @@ verificabili o prive di indirizzi, si ferma prima della challenge.
 Se entrambi restituiscono IPv6, anche IPv6 deve servire la challenge.
 
 RINNOVO PERIODICO
+
+Aggiornare insieme il batch e l'eseguibile. Dopo almeno un rinnovo installato,
+il batch riavvia una sola volta hMailServer, se presente. Gli errori della
+posta compaiono nell'output del batch e restituiscono un codice di errore.
+hMailServer deve gia usare i file di certificato e chiave aggiornati dall'app.
 -----------------
 
 Il pulsante "Certificati registrati" mostra domini, percorso del certificato,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.7
+
+- Il batch Apache riavvia hMailServer dopo almeno un rinnovo installato.
+
 ## 2.1.6
 
 - Verifica preliminare A/AAAA su Google e Cloudflare per ogni dominio prima di emissioni e rinnovi con challenge.

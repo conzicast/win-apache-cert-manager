@@ -20,16 +20,16 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.6.0")]
-[assembly: AssemblyFileVersion("2.1.6.0")]
-[assembly: AssemblyInformationalVersion("2.1.6")]
+[assembly: AssemblyVersion("2.1.7.0")]
+[assembly: AssemblyFileVersion("2.1.7.0")]
+[assembly: AssemblyInformationalVersion("2.1.7")]
 #endif
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.6";
+        public const string Version = "2.1.7";
     }
 
     internal static class Program
@@ -43,8 +43,11 @@ namespace CertificatiWeb
             }
             if (args.Length == 1 && args[0].Equals("--renew-all", StringComparison.OrdinalIgnoreCase))
             {
-                return RenewalRunner.RunAll() ? 0 : 1;
+                return RenewalRunner.RunAll(false);
             }
+            if (args.Length == 2 && args[0].Equals("--renew-all", StringComparison.OrdinalIgnoreCase) &&
+                args[1].Equals("--report-renewal", StringComparison.OrdinalIgnoreCase))
+                return RenewalRunner.RunAll(true);
 
             if (args.Length == 4 && args[0] == "--challenge-guard")
                 return ChallengeGuard.Watch(args);
@@ -1035,15 +1038,16 @@ namespace CertificatiWeb
 
     internal static class RenewalRunner
     {
-        public static bool RunAll()
+        public static int RunAll(bool reportRenewal)
         {
+            bool updated = false;
             try
             {
                 List<RenewalProfile> profiles = RenewalProfiles.Load();
                 if (profiles.Count == 0)
                 {
                     ApplicationLog.Write("Rinnovi", "Nessun profilo presente in " + RenewalProfiles.PathName);
-                    return false;
+                    return 1;
                 }
                 ApplicationLog.Write("Rinnovi", "Controllo avviato. Profili: " + profiles.Count);
                 bool success = true;
@@ -1052,6 +1056,7 @@ namespace CertificatiWeb
                     try
                     {
                         bool renewed = ApachePort80.Exclusive(() => Renew(profile));
+                        updated |= renewed;
                         ApplicationLog.Write("Rinnovi", profile.PrimaryDomain +
                             (renewed ? ": certificato aggiornato." : ": certificato non ancora da rinnovare."));
                     }
@@ -1061,13 +1066,20 @@ namespace CertificatiWeb
                         ApplicationLog.Write("Rinnovi", profile.PrimaryDomain + ": " + exception.Message);
                     }
                 }
-                return success;
+                return ExitCode(success, updated, reportRenewal);
             }
             catch (Exception exception)
             {
                 ApplicationLog.Write("Rinnovi", exception.Message);
-                return false;
+                return ExitCode(false, updated, reportRenewal);
             }
+        }
+
+        internal static int ExitCode(bool success, bool updated, bool reportRenewal)
+        {
+            // The batch still needs to reload mail if any profile succeeded in a partially failed run.
+            if (updated && reportRenewal) return success ? 10 : 11;
+            return success ? 0 : 1;
         }
 
         private static bool Renew(RenewalProfile profile)

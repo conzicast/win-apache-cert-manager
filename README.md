@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.6**
+Versione corrente: **2.1.7**
 
 La variante separata per IIS si compila con `iis\build.bat`. Vedere il [manuale IIS](iis/release/LEGGIMI-IIS.txt) per requisiti, configurazione e verifica.
 
@@ -72,6 +72,8 @@ Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo sep
 - **Solo durante la challenge** ripristina il flusso di apertura temporanea. La modifica si applica al prossimo controllo o alla prossima emissione. Per chiudere subito usare **Disattiva porta 80**.
 
 ## Rinnovo periodico
+
+Se il batch installa almeno un certificato rinnovato, a fine esecuzione riavvia una sola volta il servizio Windows `hMailServer`, se presente. Un errore di arresto o avvio viene mostrato nell'output del batch e restituisce un codice di errore. Aggiornare insieme il batch e l'eseguibile. hMailServer deve già puntare ai file del certificato e della chiave che il rinnovo sostituisce.
 
 Il pulsante **Certificati registrati** mostra i profili nell'XML e legge dai file dei certificati la scadenza (ora locale) e i giorni interi rimanenti. I certificati scaduti e i file mancanti o illeggibili sono indicati nell'elenco. La consultazione è in sola lettura.
 
