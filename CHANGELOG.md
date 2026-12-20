@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.6
+
+- Verifica preliminare A/AAAA su Google e Cloudflare per ogni dominio prima di emissioni e rinnovi con challenge.
+
+## 2.1.5
+
+- Con la porta 80 mantenuta aperta, la prima emissione carica prima il VirtualHost HTTP per i domini non configurati, poi verifica HTTP-01 e aggiunge HTTPS. Un errore ripristina la configurazione precedente.
+
 ## 2.1.4
 
 - Aggiunta la modalità persistente **Mantieni aperta la porta 80** per servizio Apache, con verifica HTTP-01 per emissioni e rinnovi.

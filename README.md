@@ -1,6 +1,6 @@
 # Win Apache Certificate Manager
 
-Versione corrente: **2.1.4**
+Versione corrente: **2.1.6**
 
 La variante separata per IIS si compila con `iis\build.bat`. Vedere il [manuale IIS](iis/release/LEGGIMI-IIS.txt) per requisiti, configurazione e verifica.
 
@@ -68,7 +68,7 @@ Il listener 80 temporaneo è un argomento di avvio del servizio. Un processo sep
 
 **Modalità porta 80** si salva per il servizio selezionato in `GestioneCertificati.apache.xml`, accanto all'EXE. Il salvataggio non riavvia Apache.
 
-- **Mantieni aperta la porta 80** usa la configurazione HTTP già attiva per emissioni e rinnovi, senza modificare i listener. Per ciascun dominio, l'URL `http://dominio/.well-known/acme-challenge/…` deve servire direttamente il file dalla cartella del sito. La prova usa il DNS visto dal server e rifiuta i redirect. Per un nuovo certificato predisporre prima l'accesso HTTP, anche con un VirtualHost HTTP già esistente.
+- **Mantieni aperta la porta 80** lascia inalterate le direttive `Listen`. Per una nuova emissione, l'app aggiunge e carica il VirtualHost HTTP per i nomi che ne sono privi, esegue HTTP-01 e aggiunge HTTPS. I VirtualHost HTTP esistenti vengono riutilizzati. Se l'operazione fallisce, l'app ripristina la configurazione precedente. La verifica del file di prova usa il DNS visto dal server e richiede una risposta HTTP diretta, anche durante i rinnovi.
 - **Solo durante la challenge** ripristina il flusso di apertura temporanea. La modifica si applica al prossimo controllo o alla prossima emissione. Per chiudere subito usare **Disattiva porta 80**.
 
 ## Rinnovo periodico
@@ -88,6 +88,8 @@ Il rinnovo usa la scadenza del certificato installato e avvia la challenge entro
 L'app crea la cartella `logs` accanto all'eseguibile e scrive un file al mese, per esempio `GestioneCertificati-2026-12.log`. Contiene gli esiti della lettura dei certificati, della configurazione e dei rinnovi.
 
 ## Prerequisiti esterni
+
+- Prima di emettere un certificato o avviare un rinnovo che richiede HTTP-01, l'app confronta i record pubblici A e AAAA di tutti i nomi su Google e Cloudflare (HTTPS in uscita). Risposte discordanti, assenti su entrambi o non verificabili fermano la richiesta. Con IPv6 presente e concordante, l'app ricorda che anche la destinazione IPv6 deve servire la challenge. Il controllo DNS non verifica che la porta 80 sia raggiungibile da Internet.
 
 - Tutti i domini devono risolvere verso il server.
 - La porta TCP 80 pubblica deve raggiungere l'Apache selezionato.

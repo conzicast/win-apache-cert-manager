@@ -20,16 +20,16 @@ using System.Xml.Linq;
 [assembly: AssemblyDescription("Configurazione e rinnovo certificati HTTPS per Apache")]
 [assembly: AssemblyCompany("2LAB")]
 [assembly: AssemblyProduct("Gestione Certificati Apache")]
-[assembly: AssemblyVersion("2.1.4.0")]
-[assembly: AssemblyFileVersion("2.1.4.0")]
-[assembly: AssemblyInformationalVersion("2.1.4")]
+[assembly: AssemblyVersion("2.1.6.0")]
+[assembly: AssemblyFileVersion("2.1.6.0")]
+[assembly: AssemblyInformationalVersion("2.1.6")]
 #endif
 
 namespace CertificatiWeb
 {
     internal static class AppInfo
     {
-        public const string Version = "2.1.4";
+        public const string Version = "2.1.6";
     }
 
     internal static class Program
@@ -555,7 +555,20 @@ namespace CertificatiWeb
     {
         private const int TimeoutMilliseconds = 900000;
         private readonly Encoding utf8 = new UTF8Encoding(false);
+        private readonly Func<string, string, int, CommandResult> execute;
+        private readonly Action<IEnumerable<string>, string> verifyHttp;
+        private readonly Action<IEnumerable<string>, Action<string>> verifyDns;
         private Action<string> reporter;
+
+        public SiteProvisioner() : this(ProcessRunner.Run, ApachePort80.CheckExistingHttp, PublicDnsPreflight.Check) { }
+
+        internal SiteProvisioner(Func<string, string, int, CommandResult> execute,
+            Action<IEnumerable<string>, string> verifyHttp, Action<IEnumerable<string>, Action<string>> verifyDns)
+        {
+            this.execute = execute;
+            this.verifyHttp = verifyHttp;
+            this.verifyDns = verifyDns;
+        }
 
         public OperationResult Configure(ProvisioningRequest request, Action<string> statusReporter)
         {
@@ -596,7 +609,9 @@ namespace CertificatiWeb
 
             bool keepOpen = ApachePortPolicy.KeepOpen(request.Apache.ServiceName);
             ApachePort80 port = new ApachePort80(request, Run);
-            port.CheckNewDomains(keepOpen);
+            List<string> missingHttp = port.FindDomainsNeedingHttp(keepOpen);
+            Report("Verifica preliminare DNS pubblici (A e AAAA)...");
+            verifyDns(request.Domains, Report);
 
             if (!keepOpen)
             {
@@ -616,8 +631,16 @@ namespace CertificatiWeb
                 ApacheCommands.Test(request, Run);
                 if (keepOpen)
                 {
-                    Report("Verifica HTTP-01 sul sito già attivo, con porta 80 aperta.");
-                    ApachePort80.CheckExistingHttp(request.Domains, challenge);
+                    if (missingHttp.Count > 0)
+                    {
+                        // Include the HTTP change in the same rollback as HTTPS.
+                        configChanged = true;
+                        AppendVirtualHost(request, VirtualHosts.BuildHttp(missingHttp, request.SiteFolder, identifier));
+                        Report("VirtualHost HTTP aggiunto. Ricarico Apache con la porta 80 aperta.");
+                        ApacheCommands.Restart(request, Run);
+                    }
+                    Report("Verifica HTTP-01 con porta 80 aperta.");
+                    verifyHttp(request.Domains, challenge);
                     Issue(request, accountKey, csr, workKey, workCert, challenge);
                 }
                 else
@@ -635,11 +658,8 @@ namespace CertificatiWeb
                 File.Copy(workKey, keyPath, true);
 
                 configChanged = true;
-                File.AppendAllText(
-                    request.VirtualHostsFile,
-                    Environment.NewLine + VirtualHosts.BuildHttps(
-                        request.Domains, request.SiteFolder, identifier, certPath, keyPath) + Environment.NewLine,
-                    utf8);
+                AppendVirtualHost(request, VirtualHosts.BuildHttps(
+                    request.Domains, request.SiteFolder, identifier, certPath, keyPath));
                 Report("VirtualHost HTTPS aggiunto; verifica e riavvio Apache...");
                 ApacheCommands.Restart(request, Run);
                 RenewalProfiles.Upsert(RenewalProfile.FromRequest(request, certPath, keyPath));
@@ -666,6 +686,11 @@ namespace CertificatiWeb
                 }
                 throw;
             }
+        }
+
+        private void AppendVirtualHost(ProvisioningRequest request, string virtualHost)
+        {
+            File.AppendAllText(request.VirtualHostsFile, Environment.NewLine + virtualHost + Environment.NewLine, utf8);
         }
 
         private void Issue(
@@ -701,7 +726,7 @@ namespace CertificatiWeb
 
         private CommandResult Run(string executable, string arguments)
         {
-            CommandResult result = ProcessRunner.Run(executable, arguments, TimeoutMilliseconds);
+            CommandResult result = execute(executable, arguments, TimeoutMilliseconds);
             StringBuilder log = new StringBuilder();
             log.AppendLine(executable + " " + arguments);
             log.AppendLine("ExitCode=" + result.ExitCode);
@@ -1051,13 +1076,20 @@ namespace CertificatiWeb
             RequestValidator.Validate(request);
             ApachePort80 port = new ApachePort80(request, ProcessRunner.RunDefault);
             bool keepOpen = ApachePortPolicy.KeepOpen(request.Apache.ServiceName);
-            if (!keepOpen) port.EnsureClosed();
             RequestValidator.FileExists(profile.CertificatePath, "Certificato installato");
-            if (!RenewalDue(profile.CertificatePath)) return false;
+            if (!RenewalDue(profile.CertificatePath))
+            {
+                if (!keepOpen) port.EnsureClosed();
+                return false;
+            }
             string id = InputParser.Identifier(profile.PrimaryDomain);
             string leFolder = Path.GetDirectoryName(request.Le64Executable);
             string workCert = Path.Combine(leFolder, "certificate_" + id + ".crt");
             string workKey = Path.Combine(leFolder, id + ".key");
+            bool needsChallenge = !File.Exists(workCert) || RenewalDue(workCert);
+            if (needsChallenge)
+                PublicDnsPreflight.Check(request.Domains, message => ApplicationLog.Write("DNS rinnovi", message));
+            if (!keepOpen) port.EnsureClosed();
             string challenge = Path.Combine(request.SiteFolder, @".well-known\acme-challenge");
             Directory.CreateDirectory(challenge);
             string args = CommandLine.Join(new[]
@@ -1069,7 +1101,7 @@ namespace CertificatiWeb
                 "--path", Paths.Apache(challenge), "--issue-code", "100", "--renew", "20"
             });
             // A previous attempt can have issued the certificate before installation failed.
-            if (!File.Exists(workCert) || RenewalDue(workCert))
+            if (needsChallenge)
             {
                 Func<CommandResult> issue = () => ProcessRunner.Run(request.Le64Executable, args, 900000);
                 CommandResult result;

@@ -1,4 +1,4 @@
-GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.4
+GESTIONE CERTIFICATI APACHE - VERSIONE 2.1.6
 ============================================
 
 COMPATIBILITA
@@ -70,11 +70,23 @@ In questa modalita, prima di emettere o rinnovare il certificato, l'app
 verifica che ogni dominio serva via HTTP il file di prova dalla cartella
 .well-known/acme-challenge del sito. Verificare che il DNS sia raggiungibile
 dal server e che questa cartella sia esclusa da eventuali redirect.
-Per una nuova emissione predisporre prima il percorso HTTP del sito.
+Per una nuova emissione l'app aggiunge e carica il VirtualHost HTTP per i
+nomi mancanti, poi verifica la challenge e aggiunge HTTPS. Riutilizza i
+VirtualHost HTTP esistenti e lascia inalterate le direttive Listen. In
+caso di errore ripristina la configurazione precedente.
 
 Per tornare all'apertura temporanea, salva "Solo durante la challenge".
 La modalita si applica dalla prossima emissione o dal prossimo controllo.
 Per chiudere subito, usa anche "Disattiva porta 80".
+
+VERIFICA PRELIMINARE DNS
+
+Prima di una nuova emissione o di un rinnovo che richiede HTTP-01, il
+programma verifica i record A e AAAA di tutti i nomi su Google e Cloudflare.
+Servono connessioni HTTPS in uscita verso dns.google e cloudflare-dns.com.
+Il programma mostra e registra le risposte; se sono discordanti, non
+verificabili o prive di indirizzi, si ferma prima della challenge.
+Se entrambi restituiscono IPv6, anche IPv6 deve servire la challenge.
 
 RINNOVO PERIODICO
 -----------------

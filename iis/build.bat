@@ -15,8 +15,9 @@ if errorlevel 1 exit /b 1
     /win32manifest:"%~dp0src\app.manifest" ^
     /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Windows.Forms.dll ^
     /reference:System.Management.dll /reference:System.ServiceProcess.dll /reference:System.Xml.Linq.dll /reference:Microsoft.CSharp.dll ^
+    /reference:System.Runtime.Serialization.dll ^
     /out:"%STAGE%\GestioneCertificatiIIS.exe" ^
-    "%SHARED%\Program.cs" "%SHARED%\ApachePort80.cs" "%~dp0src\Program.cs" "%~dp0src\Version.cs" ^
+    "%SHARED%\Program.cs" "%SHARED%\ApachePort80.cs" "%SHARED%\PublicDnsPreflight.cs" "%~dp0src\Program.cs" "%~dp0src\Version.cs" ^
     "%~dp0src\ChallengeListener.cs" "%~dp0src\IisBindings.cs" "%~dp0src\IisRenewal.cs"
 if errorlevel 1 exit /b 1
 

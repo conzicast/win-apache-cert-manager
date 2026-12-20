@@ -136,18 +136,24 @@ namespace CertificatiWeb
                 throw new InvalidOperationException("TCP 80 ancora in ascolto. Verificare eventuali altri processi o direttive Apache.");
         }
 
-        public void CheckNewDomains(bool allowExistingHttp)
+        public List<string> FindDomainsNeedingHttp(bool keepOpen)
         {
             List<string> files = IncludedFiles();
             if (!files.Contains(Path.GetFullPath(request.VirtualHostsFile), StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Il file VirtualHost non è incluso dal servizio Apache selezionato.");
+            List<string> missingHttp = new List<string>(request.Domains);
             foreach (string file in files)
             {
                 string content = File.ReadAllText(file);
                 foreach (string domain in request.Domains)
-                    if (VirtualHosts.ContainsDomain(content, domain, allowExistingHttp))
+                {
+                    if (VirtualHosts.ContainsDomain(content, domain, keepOpen))
                         throw new InvalidOperationException("Dominio già presente nei VirtualHost: " + domain);
+                    if (keepOpen && VirtualHosts.ContainsDomain(content, domain))
+                        missingHttp.Remove(domain);
+                }
             }
+            return missingHttp;
         }
 
         public static void CheckExistingHttp(IEnumerable<string> domains, string challengeFolder)

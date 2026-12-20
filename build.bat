@@ -35,8 +35,9 @@ if errorlevel 1 exit /b 1
     /reference:System.Management.dll ^
     /reference:System.Xml.Linq.dll ^
     /reference:System.ServiceProcess.dll ^
+    /reference:System.Runtime.Serialization.dll ^
     /out:"%OUTPUT%" ^
-    "%SOURCE%" "%~dp0src\CertificatiWeb\ApachePort80.cs"
+    "%SOURCE%" "%~dp0src\CertificatiWeb\ApachePort80.cs" "%~dp0src\CertificatiWeb\PublicDnsPreflight.cs"
 
 if errorlevel 1 (
     echo BUILD FALLITA.
